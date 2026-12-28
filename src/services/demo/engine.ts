@@ -1,7 +1,11 @@
 import { uid } from "../../lib/uid.ts";
+import { safeStorage } from "../../lib/safe-storage.ts";
+import { FOREX_METAL_MAP } from "../twelveData.ts";
 import type { Account, ClosedPosition, Fill, Order, Position, Symbol } from "../schemas.ts";
 import { DEMO_CHANNELS, publish } from "./bus.ts";
 import { getDemoSymbol } from "./instruments.ts";
+
+const ENGINE_STORAGE_KEY = "opencharts_paper_state_v1";
 
 /**
  * In-browser paper-trading engine. The single source of truth for the demo
@@ -116,10 +120,103 @@ export function getClosedPositionsSummary(): {
 
 // ── Validation ────────────────────────────────────────────────────────────
 
+function persistState(): void {
+  try {
+    safeStorage.setItem(
+      ENGINE_STORAGE_KEY,
+      JSON.stringify({
+        account,
+        positions,
+        orders,
+        closed: closed.slice(0, 200),
+        fills: fills.slice(0, 300),
+      }),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function hydrateState(): void {
+  try {
+    const raw = safeStorage.getItem(ENGINE_STORAGE_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw) as {
+      account?: Partial<Account>;
+      positions?: Position[];
+      orders?: Order[];
+      closed?: ClosedPosition[];
+      fills?: Fill[];
+    };
+    if (data.account && typeof data.account.balance === "number") {
+      Object.assign(account, data.account);
+    }
+    if (Array.isArray(data.positions)) {
+      positions.splice(0, positions.length, ...data.positions);
+    }
+    if (Array.isArray(data.orders)) {
+      orders.splice(0, orders.length, ...data.orders);
+    }
+    if (Array.isArray(data.closed)) {
+      closed.splice(0, closed.length, ...data.closed);
+    }
+    if (Array.isArray(data.fills)) {
+      fills.splice(0, fills.length, ...data.fills);
+    }
+  } catch {
+    // Ignore corrupted storage
+  }
+}
+
+hydrateState();
+
 function requireSymbol(name: string): Symbol {
   const symbol = getDemoSymbol(name);
-  if (!symbol) throw new EngineError("UNKNOWN_SYMBOL", `Unknown symbol: ${name}`);
-  return symbol;
+  if (symbol) return symbol;
+
+  const fm = FOREX_METAL_MAP.get(name);
+  if (fm) {
+    return {
+      id: name,
+      name,
+      displayName: `${fm.labelEn} • ${fm.labelAr}`,
+      category: fm.category,
+      contractSize: fm.category === "FOREX" ? 100000 : 1,
+      tickSize: fm.tickSize,
+      tickValue: fm.tickSize,
+      marginPercent: 1,
+      maxLeverage: 100,
+      commission: 0,
+      swapLong: 0,
+      swapShort: 0,
+      tradingHoursStart: null,
+      tradingHoursEnd: null,
+      isActive: true,
+    } as Symbol;
+  }
+
+  // Fallback for any dynamically loaded Binance USDT pair
+  if (name.endsWith("USD") || name.endsWith("USDT")) {
+    return {
+      id: name,
+      name,
+      displayName: name,
+      category: "CRYPTO",
+      contractSize: 1,
+      tickSize: 0.0001,
+      tickValue: 0.0001,
+      marginPercent: 1,
+      maxLeverage: 100,
+      commission: 0,
+      swapLong: 0,
+      swapShort: 0,
+      tradingHoursStart: null,
+      tradingHoursEnd: null,
+      isActive: true,
+    } as Symbol;
+  }
+
+  throw new EngineError("UNKNOWN_SYMBOL", `Unknown symbol: ${name}`);
 }
 
 function requireQuantity(quantity: number): number {
@@ -234,6 +331,7 @@ function emitEquity(): void {
 function settle(): void {
   recomputeEquity();
   emitEquity();
+  persistState();
 }
 
 // ── Positions ─────────────────────────────────────────────────────────────

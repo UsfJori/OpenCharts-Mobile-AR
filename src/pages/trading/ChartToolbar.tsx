@@ -142,11 +142,15 @@ export function ChartToolbar({
   const [showSymbolSearch, setShowSymbolSearch] = useState(false);
   const [symbolFilter, setSymbolFilter] = useState("");
 
-  const filteredSymbols = symbols.filter(
-    (s) =>
-      s.name.toLowerCase().includes(symbolFilter.toLowerCase()) ||
-      (s.category || "").toLowerCase().includes(symbolFilter.toLowerCase()),
-  );
+  const filteredSymbols = symbols.filter((s) => {
+    const q = symbolFilter.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      s.name.toLowerCase().includes(q) ||
+      (s.displayName || "").toLowerCase().includes(q) ||
+      (s.category || "").toLowerCase().includes(q)
+    );
+  });
 
   // Spread in pips/points: (ask - bid) / pipSize. Previously this multiplied
   // by contractSize which produced a meaningless quote-currency-per-lot number
@@ -182,7 +186,7 @@ export function ChartToolbar({
                   <Search className="h-4 w-4 text-muted-foreground shrink-0" />
                   <input
                     autoFocus
-                    placeholder="Search symbols..."
+                    placeholder={t("Search symbols...")}
                     value={symbolFilter}
                     onChange={(e) => setSymbolFilter(e.target.value)}
                     className="flex-1 bg-transparent text-base outline-none"
@@ -200,10 +204,10 @@ export function ChartToolbar({
                 <div className="flex-1 overflow-y-auto overscroll-contain">
                   {filteredSymbols.length === 0 ? (
                     <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-                      No symbols match &ldquo;{symbolFilter}&rdquo;
+                      {t("No symbols found")} &ldquo;{symbolFilter}&rdquo;
                     </div>
                   ) : (
-                    filteredSymbols.map((s) => (
+                    filteredSymbols.slice(0, 120).map((s) => (
                       <button
                         key={s.id || s.name}
                         onClick={() => {
@@ -217,13 +221,13 @@ export function ChartToolbar({
                         )}
                       >
                         <div className="flex flex-col items-start">
-                          <span className="font-semibold">{s.name}</span>
+                          <span className="font-semibold font-mono">{s.name}</span>
                           {s.displayName && s.displayName !== s.name && (
                             <span className="text-xs text-muted-foreground">{s.displayName}</span>
                           )}
                         </div>
                         <span className="text-muted-foreground text-xs uppercase tracking-wide">
-                          {s.category || s.assetClass}
+                          {t(s.category || s.assetClass || "")}
                         </span>
                       </button>
                     ))
@@ -233,16 +237,16 @@ export function ChartToolbar({
             </div>
 
             {/* Desktop: absolute dropdown */}
-            <div className="hidden md:block absolute top-full left-0 z-50 mt-1 w-64 bg-card border border-border rounded-lg shadow-xl overflow-hidden">
+            <div className="hidden md:block absolute top-full left-0 z-50 mt-1 w-72 bg-card border border-border rounded-lg shadow-xl overflow-hidden">
               <input
                 autoFocus
-                placeholder="Search symbols..."
+                placeholder={t("Search symbols...")}
                 value={symbolFilter}
                 onChange={(e) => setSymbolFilter(e.target.value)}
                 className="w-full px-3 py-2 text-sm border-b border-border bg-card"
               />
               <div className="max-h-60 overflow-y-auto">
-                {filteredSymbols.map((s) => (
+                {filteredSymbols.slice(0, 120).map((s) => (
                   <button
                     key={s.id || s.name}
                     onClick={() => {
@@ -255,11 +259,11 @@ export function ChartToolbar({
                       s.name === selectedSymbol && "bg-secondary",
                     )}
                   >
-                    <span className="font-medium">{s.name}</span>
+                    <span className="font-medium font-mono">{s.name}</span>
                     {s.displayName && s.displayName !== s.name && (
-                      <span className="text-xs text-muted-foreground ml-2 mr-auto">{s.displayName}</span>
+                      <span className="text-xs text-muted-foreground ml-2 mr-auto truncate max-w-[120px]">{s.displayName}</span>
                     )}
-                    <span className="text-muted-foreground text-xs">{s.category}</span>
+                    <span className="text-muted-foreground text-xs">{t(s.category || "")}</span>
                   </button>
                 ))}
               </div>

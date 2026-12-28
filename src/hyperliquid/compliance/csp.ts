@@ -27,6 +27,8 @@ export const HL_CONNECT_ORIGINS: readonly string[] = [
   "https://api.binance.com",
   "wss://stream.binance.com:9443",
   "wss://stream.binance.com",
+  "https://api.twelvedata.com",
+  "wss://ws.twelvedata.com",
 ];
 
 export interface CspOptions {

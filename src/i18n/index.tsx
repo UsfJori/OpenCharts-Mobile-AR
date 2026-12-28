@@ -132,6 +132,7 @@ const AR_DICT: Record<string, string> = {
   // Categories
   "CRYPTO": "كريبتو",
   "FOREX": "فوركس",
+  "METALS": "معادن",
   "INDICES": "مؤشرات",
   "COMMODITIES": "سلع",
   "STOCKS": "أسهم",

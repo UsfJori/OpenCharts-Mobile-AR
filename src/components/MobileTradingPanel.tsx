@@ -4,7 +4,7 @@
  * Provides large tap targets, swipeable panels, and quick preset
  * lot sizes for one-tap order placement.
  */
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { useInstrumentLabels } from "../hooks/useInstrumentLabels.ts";
 import { useLanguage } from "../i18n/index.tsx";
@@ -44,12 +44,14 @@ interface MobileTradingPanelProps {
   closingPositionId?: string | null;
   /** True while close-all is in flight — disables the Close All button */
   closingAll?: boolean;
+  /** Optional rendered automated trading bot panel */
+  botPanel?: ReactNode;
 }
 
-type Tab = "order" | "positions" | "alerts";
+type Tab = "order" | "positions" | "bot" | "alerts";
 
 const LOT_PRESETS = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0];
-const TABS: Tab[] = ["order", "positions", "alerts"];
+const TABS: Tab[] = ["order", "positions", "bot", "alerts"];
 
 export function MobileTradingPanel({
   symbol,
@@ -63,6 +65,7 @@ export function MobileTradingPanel({
   onCloseAllPositions,
   closingPositionId = null,
   closingAll = false,
+  botPanel,
 }: MobileTradingPanelProps) {
   const { formatQty } = useInstrumentLabels();
   const { lang, t } = useLanguage();
@@ -127,6 +130,7 @@ export function MobileTradingPanel({
             key: "positions" as const,
             label: isAr ? `الصفقات (${positions.length})` : `Positions (${positions.length})`,
           },
+          { key: "bot" as const, label: isAr ? "البوت 🤖" : "Bot 🤖" },
           { key: "alerts" as const, label: isAr ? "التنبيهات" : "Alerts" },
         ].map((tab) => (
           <button
@@ -388,6 +392,9 @@ export function MobileTradingPanel({
           )}
         </div>
       )}
+
+      {/* BOT TAB */}
+      {activeTab === "bot" && botPanel}
 
       {/* ALERTS TAB */}
       {activeTab === "alerts" && (

@@ -1,8 +1,10 @@
 import { useCallback, useRef, useState } from "react";
 import { MobileAccountBar, MobileTradingPanel } from "../components/MobileTradingPanel.tsx";
+import { TradingBotPanel } from "../components/TradingBotPanel.tsx";
 import { NewsFeed as MarketNewsFeed } from "../components/TradingPowerFeatures.tsx";
 import { TradingViewTechnicalAnalysis } from "../components/TradingViewWidgets.tsx";
 import type { IndicatorType } from "../lib/indicators.ts";
+import { useTradingBotRunner } from "../lib/trading-bot/useTradingBotRunner.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import type { PlaceOrderInput } from "../services/schemas.ts";
 import { updateChartPreferences } from "../hooks/useChartPreferences.ts";
@@ -129,6 +131,21 @@ export function TradingPage() {
       onError: () => toast.error("Close Failed", "تعذر إغلاق الصفقات"),
     });
   }, [activeAccountId, closeAllPositions]);
+
+  const { bots, logs: botLogs, addBot, toggleBot, deleteBot } = useTradingBotRunner({
+    accountId: activeAccountId,
+    positions: positions || [],
+    onPlaceOrder: (order) => submitOrderDirect(order as PlaceOrderInput),
+    onClosePosition: handleMobileClosePosition,
+  });
+
+  const handleJumpToBot = useCallback(
+    (sym: string, tf: typeof timeframe) => {
+      setSelectedSymbol(sym);
+      handleTimeframeChange(tf);
+    },
+    [setSelectedSymbol, handleTimeframeChange],
+  );
 
   // ── Vertical resize: chart vs bottom panel ──
   const [bottomPanelHeight, setBottomPanelHeight] = useState(() => {
@@ -390,6 +407,18 @@ export function TradingPage() {
               onCloseAllPositions={handleMobileCloseAll}
               closingPositionId={closingPositionId}
               closingAll={closeAllPositions.isPending}
+              botPanel={
+                <TradingBotPanel
+                  symbols={symbols}
+                  selectedSymbol={selectedSymbol}
+                  bots={bots}
+                  logs={botLogs}
+                  onAddBot={addBot}
+                  onToggleBot={toggleBot}
+                  onDeleteBot={deleteBot}
+                  onJumpToBot={(sym, tf) => handleJumpToBot(sym, tf)}
+                />
+              }
               onPlaceOrder={(order) => {
                 if (oneClick) {
                   void submitOrderDirect({

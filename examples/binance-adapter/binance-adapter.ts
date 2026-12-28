@@ -8,53 +8,110 @@ import type {
   Unsubscribe,
 } from "../../src/adapter/types.ts";
 import type { Candle, Symbol } from "../../src/services/schemas.ts";
+import { safeStorage } from "../../src/lib/safe-storage.ts";
+import {
+  FOREX_AND_METALS,
+  FOREX_METAL_MAP,
+  fetchTwelveDataCandles,
+  fetchTwelveDataQuote,
+} from "../../src/services/twelveData.ts";
 
 /**
- * A live market-data adapter for Binance's public API.
- *
- * This exists to show that the OpenCharts adapter contract is implementable
- * against a real backend, in one file, with no changes to the terminal. It
- * needs no API key: klines and book tickers are public endpoints.
- *
- * Market data is live. Trading is whatever you compose with it — see
- * `createBinancePaperAdapter()` below, which pairs this feed with the bundled
- * paper-trading engine so you can trade live prices without risking anything.
- *
- * Caveats worth knowing before you ship this:
- *   - Binance restricts access from some jurisdictions, and rate-limits by IP.
- *   - Ticks are best bid/ask (`@bookTicker`), not trades.
- *   - Symbols are hardcoded below; a production adapter would read
- *     `/api/v3/exchangeInfo` and derive tick sizes from the filters.
+ * Live market-data adapter combining:
+ *   1. ALL active Binance USDT spot pairs (fetched dynamically from exchangeInfo, cached 6h)
+ *   2. Curated Forex & Metals pairs via Twelve Data (when user configures a free API key)
  */
 
 const REST_BASE = "https://api.binance.com/api/v3";
 const WS_BASE = "wss://stream.binance.com:9443/stream";
+const EXCHANGE_CACHE_KEY = "opencharts_binance_symbols_v1";
+const EXCHANGE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
-/** Display name → Binance pair. USD here means USDT on Binance. */
-const SYMBOL_MAP: Record<string, { pair: string; label: string; tickSize: number }> = {
-  BTCUSD: { pair: "BTCUSDT", label: "Bitcoin", tickSize: 0.01 },
-  ETHUSD: { pair: "ETHUSDT", label: "Ethereum", tickSize: 0.01 },
-  SOLUSD: { pair: "SOLUSDT", label: "Solana", tickSize: 0.01 },
-  BNBUSD: { pair: "BNBUSDT", label: "BNB", tickSize: 0.01 },
-  XRPUSD: { pair: "XRPUSDT", label: "XRP", tickSize: 0.0001 },
-  ADAUSD: { pair: "ADAUSDT", label: "Cardano", tickSize: 0.0001 },
+type SymbolEntry = {
+  pair: string;
+  label: string;
+  tickSize: number;
+  category: "CRYPTO" | "FOREX" | "METALS";
 };
 
-const PAIR_TO_SYMBOL = new Map(
-  Object.entries(SYMBOL_MAP).map(([symbol, { pair }]) => [pair, symbol]),
+/** Default core crypto symbols always available instantly even before exchangeInfo resolves. */
+const DEFAULT_CRYPTO_MAP: Record<string, SymbolEntry> = {
+  BTCUSD: { pair: "BTCUSDT", label: "Bitcoin • بيتكوين", tickSize: 0.01, category: "CRYPTO" },
+  ETHUSD: { pair: "ETHUSDT", label: "Ethereum • إيثيريوم", tickSize: 0.01, category: "CRYPTO" },
+  SOLUSD: { pair: "SOLUSDT", label: "Solana • سولانا", tickSize: 0.01, category: "CRYPTO" },
+  BNBUSD: { pair: "BNBUSDT", label: "BNB • باينانس", tickSize: 0.01, category: "CRYPTO" },
+  XRPUSD: { pair: "XRPUSDT", label: "XRP • ريبل", tickSize: 0.0001, category: "CRYPTO" },
+  ADAUSD: { pair: "ADAUSDT", label: "Cardano • كاردانو", tickSize: 0.0001, category: "CRYPTO" },
+  DOGEUSD: { pair: "DOGEUSDT", label: "Dogecoin • دوج كوين", tickSize: 0.00001, category: "CRYPTO" },
+  LINKUSD: { pair: "LINKUSDT", label: "Chainlink • تشين لينك", tickSize: 0.001, category: "CRYPTO" },
+  AVAXUSD: { pair: "AVAXUSDT", label: "Avalanche • أفالانش", tickSize: 0.01, category: "CRYPTO" },
+  SUIUSD: { pair: "SUIUSDT", label: "Sui • سوي", tickSize: 0.0001, category: "CRYPTO" },
+  TONUSD: { pair: "TONUSDT", label: "Toncoin • تون", tickSize: 0.001, category: "CRYPTO" },
+  SHIBUSD: { pair: "SHIBUSDT", label: "Shiba Inu • شيبا", tickSize: 0.00000001, category: "CRYPTO" },
+  PEPEUSD: { pair: "PEPEUSDT", label: "Pepe • بيبي", tickSize: 0.00000001, category: "CRYPTO" },
+  LTCUSD: { pair: "LTCUSDT", label: "Litecoin • لايت كوين", tickSize: 0.01, category: "CRYPTO" },
+  TRXUSD: { pair: "TRXUSDT", label: "TRON • ترون", tickSize: 0.0001, category: "CRYPTO" },
+  DOTUSD: { pair: "DOTUSDT", label: "Polkadot • بولكادوت", tickSize: 0.001, category: "CRYPTO" },
+  NEARUSD: { pair: "NEARUSDT", label: "NEAR • نير", tickSize: 0.001, category: "CRYPTO" },
+  APTUSD: { pair: "APTUSDT", label: "Aptos • أبتوس", tickSize: 0.001, category: "CRYPTO" },
+  ARBUSD: { pair: "ARBUSDT", label: "Arbitrum • أربيتروم", tickSize: 0.0001, category: "CRYPTO" },
+  OPUSD: { pair: "OPUSDT", label: "Optimism • أوبتيميزم", tickSize: 0.0001, category: "CRYPTO" },
+  PAXGUSD: { pair: "PAXGUSDT", label: "PAX Gold • ذهب رقمي", tickSize: 0.01, category: "METALS" },
+};
+
+const SYMBOL_MAP: Record<string, SymbolEntry> = { ...DEFAULT_CRYPTO_MAP };
+for (const fm of FOREX_AND_METALS) {
+  SYMBOL_MAP[fm.symbol] = {
+    pair: fm.tdSymbol,
+    label: `${fm.labelEn} • ${fm.labelAr}`,
+    tickSize: fm.tickSize,
+    category: fm.category,
+  };
+}
+
+const PAIR_TO_SYMBOL = new Map<string, string>(
+  Object.entries(SYMBOL_MAP)
+    .filter(([, v]) => v.category === "CRYPTO" || v.pair.endsWith("USDT"))
+    .map(([symbol, { pair }]) => [pair.toUpperCase(), symbol]),
 );
 
-/** OpenCharts timeframes happen to match Binance's interval strings. */
+const LIVE_STREAM_DEFAULTS = Object.keys(DEFAULT_CRYPTO_MAP);
 const INTERVALS = new Set(["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"]);
+
+function registerCryptoPair(baseAsset: string, tickSize: number): string {
+  const symbol = `${baseAsset}USD`;
+  const pair = `${baseAsset}USDT`;
+  if (!(symbol in SYMBOL_MAP)) {
+    SYMBOL_MAP[symbol] = {
+      pair,
+      label: `${baseAsset} / USDT`,
+      tickSize: Number.isFinite(tickSize) && tickSize > 0 ? tickSize : 0.0001,
+      category: "CRYPTO",
+    };
+  }
+  PAIR_TO_SYMBOL.set(pair.toUpperCase(), symbol);
+  return symbol;
+}
 
 // ── Pure helpers (exported for tests) ─────────────────────
 
 export function toBinancePair(symbol: string): string | null {
-  return SYMBOL_MAP[symbol]?.pair ?? null;
+  const entry = SYMBOL_MAP[symbol];
+  if (entry && entry.pair.endsWith("USDT")) return entry.pair;
+  if (symbol.endsWith("USD") && !FOREX_METAL_MAP.has(symbol)) {
+    return `${symbol.slice(0, -3)}USDT`;
+  }
+  return null;
 }
 
 export function fromBinancePair(pair: string): string | null {
-  return PAIR_TO_SYMBOL.get(pair.toUpperCase()) ?? null;
+  const upper = pair.toUpperCase();
+  const known = PAIR_TO_SYMBOL.get(upper);
+  if (known) return known;
+  if (upper.endsWith("USDT")) {
+    return `${upper.slice(0, -4)}USD`;
+  }
+  return null;
 }
 
 export type BinanceKline = [
@@ -67,10 +124,6 @@ export type BinanceKline = [
   ...rest: unknown[],
 ];
 
-/**
- * Binance sends prices as strings and times in milliseconds; OpenCharts wants
- * numbers and seconds.
- */
 export function klineToCandle(kline: BinanceKline): Candle {
   return {
     time: Math.floor(kline[0] / 1000),
@@ -87,12 +140,8 @@ export function buildKlineUrl(request: CandleRequest): string | null {
   if (!pair || !INTERVALS.has(request.timeframe)) return null;
 
   const params = new URLSearchParams({ symbol: pair, interval: request.timeframe });
-  // Binance caps at 1000 bars per call.
   params.set("limit", String(Math.min(1000, Math.max(1, Math.floor(request.limit ?? 500)))));
   if (request.fromMs != null) params.set("startTime", String(Math.floor(request.fromMs)));
-  // `toMs` is exclusive in the OpenCharts contract but Binance's `endTime` is
-  // inclusive, so the boundary bar would come back twice while the chart pages
-  // backwards. Step back a millisecond.
   if (request.toMs != null) params.set("endTime", String(Math.floor(request.toMs) - 1));
   return `${REST_BASE}/klines?${params.toString()}`;
 }
@@ -106,16 +155,16 @@ export function buildStreamUrl(symbols: readonly string[]): string {
   return `${WS_BASE}?streams=${streams}`;
 }
 
-function symbolSpec(name: string, tickSize: number, label: string): Symbol {
+function symbolSpec(name: string, entry: SymbolEntry): Symbol {
   return {
     id: name,
     name,
-    displayName: label,
-    category: "CRYPTO",
-    contractSize: 1,
-    tickSize,
-    tickValue: tickSize,
-    marginPercent: 1,
+    displayName: entry.label,
+    category: entry.category,
+    contractSize: entry.category === "FOREX" ? 100000 : 1,
+    tickSize: entry.tickSize,
+    tickValue: entry.tickSize,
+    marginPercent: entry.category === "FOREX" ? 1 : 1,
     maxLeverage: 100,
     commission: 0,
     swapLong: 0,
@@ -135,8 +184,57 @@ export interface BinanceOptions {
   webSocketImpl?: typeof WebSocket;
 }
 
+async function loadAllBinanceUsdtSymbols(doFetch: typeof fetch): Promise<void> {
+  try {
+    const raw = safeStorage.getItem(EXCHANGE_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { ts: number; items: Array<[string, number]> };
+      if (Date.now() - parsed.ts < EXCHANGE_CACHE_TTL_MS && Array.isArray(parsed.items)) {
+        for (const [base, tick] of parsed.items) registerCryptoPair(base, tick);
+        return;
+      }
+    }
+  } catch {
+    // Ignore cache parse error and fetch fresh
+  }
+
+  try {
+    const res = await doFetch(`${REST_BASE}/exchangeInfo?permissions=SPOT`);
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      symbols?: Array<{
+        baseAsset: string;
+        quoteAsset: string;
+        status: string;
+        filters?: Array<{ filterType: string; tickSize?: string }>;
+      }>;
+    };
+    if (!Array.isArray(data.symbols)) return;
+
+    const items: Array<[string, number]> = [];
+    for (const s of data.symbols) {
+      if (s.status !== "TRADING" || s.quoteAsset !== "USDT") continue;
+      if (s.baseAsset.endsWith("UP") || s.baseAsset.endsWith("DOWN") || s.baseAsset.endsWith("BULL") || s.baseAsset.endsWith("BEAR")) {
+        continue;
+      }
+      const priceFilter = s.filters?.find((f) => f.filterType === "PRICE_FILTER");
+      const tick = Number(priceFilter?.tickSize ?? 0.0001);
+      registerCryptoPair(s.baseAsset, tick);
+      items.push([s.baseAsset, tick]);
+    }
+    try {
+      safeStorage.setItem(EXCHANGE_CACHE_KEY, JSON.stringify({ ts: Date.now(), items }));
+    } catch {
+      // Storage quota full — harmless
+    }
+  } catch {
+    // Keep default crypto list offline
+  }
+}
+
 export function createBinanceMarketData(options: BinanceOptions = {}): MarketDataSource {
-  const names = options.symbols?.filter((s) => s in SYMBOL_MAP) ?? Object.keys(SYMBOL_MAP);
+  const restricted = options.symbols?.filter((s) => s in SYMBOL_MAP);
+  const streamNames = restricted ?? LIVE_STREAM_DEFAULTS;
   const doFetch = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const SocketImpl = options.webSocketImpl ?? globalThis.WebSocket;
 
@@ -147,6 +245,7 @@ export function createBinanceMarketData(options: BinanceOptions = {}): MarketDat
   let reconnectAttempt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let closedByUs = false;
+  let symbolsLoaded = false;
 
   const setState = (next: ConnectionState) => {
     if (state === next) return;
@@ -171,11 +270,11 @@ export function createBinanceMarketData(options: BinanceOptions = {}): MarketDat
   };
 
   const open = () => {
-    if (socket || names.length === 0) return;
+    if (socket || streamNames.length === 0) return;
     closedByUs = false;
     setState(reconnectAttempt === 0 ? "connecting" : "reconnecting");
 
-    socket = new SocketImpl(buildStreamUrl(names));
+    socket = new SocketImpl(buildStreamUrl(streamNames));
 
     socket.onopen = () => {
       reconnectAttempt = 0;
@@ -199,7 +298,7 @@ export function createBinanceMarketData(options: BinanceOptions = {}): MarketDat
           timestamp: Date.now(),
         });
       } catch {
-        // A malformed frame is not worth tearing the stream down for.
+        // Ignore malformed frame
       }
     };
 
@@ -209,29 +308,29 @@ export function createBinanceMarketData(options: BinanceOptions = {}): MarketDat
         setState("disconnected");
         return;
       }
-      // Exponential backoff, capped — Binance drops idle sockets every 24h and
-      // rate-limits reconnect storms.
       setState("reconnecting");
       const delay = Math.min(30_000, 1_000 * 2 ** reconnectAttempt);
       reconnectAttempt += 1;
       reconnectTimer = setTimeout(open, delay);
     };
 
-    socket.onerror = () => {
-      // `onclose` always follows, which is where reconnection is handled.
-    };
+    socket.onerror = () => {};
   };
 
   return {
-    getSymbols: () =>
-      Promise.resolve(
-        names.map((name) => {
-          const spec = SYMBOL_MAP[name]!;
-          return symbolSpec(name, spec.tickSize, spec.label);
-        }),
-      ),
+    getSymbols: async () => {
+      if (!restricted && !symbolsLoaded) {
+        symbolsLoaded = true;
+        await loadAllBinanceUsdtSymbols(doFetch);
+      }
+      const keys = restricted ?? Object.keys(SYMBOL_MAP);
+      return keys.map((name) => symbolSpec(name, SYMBOL_MAP[name]!));
+    },
 
     getCandles: async (request: CandleRequest): Promise<Candle[]> => {
+      if (FOREX_METAL_MAP.has(request.symbol)) {
+        return fetchTwelveDataCandles(request.symbol, request.timeframe, request.limit ?? 200, doFetch);
+      }
       const url = buildKlineUrl(request);
       if (!url) return [];
       const response = await doFetch(url);
@@ -244,6 +343,10 @@ export function createBinanceMarketData(options: BinanceOptions = {}): MarketDat
     },
 
     getQuote: async (symbol: string): Promise<Quote | null> => {
+      if (FOREX_METAL_MAP.has(symbol)) {
+        const q = await fetchTwelveDataQuote(symbol, doFetch);
+        return q ? { symbol, ...q } : null;
+      }
       const pair = toBinancePair(symbol);
       if (!pair) return null;
       const response = await doFetch(`${REST_BASE}/ticker/bookTicker?symbol=${pair}`);
@@ -288,14 +391,6 @@ export function createBinanceMarketData(options: BinanceOptions = {}): MarketDat
   };
 }
 
-/**
- * Live Binance prices with the bundled paper-trading engine behind them.
- *
- * The engine needs to be told the price to mark positions and trigger resting
- * orders, so each incoming tick is forwarded to it — which is exactly the
- * composition you would write when pairing a real feed with your own
- * execution.
- */
 export async function createBinancePaperAdapter(
   options: BinanceOptions = {},
 ): Promise<OpenChartsAdapter> {
