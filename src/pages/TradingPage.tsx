@@ -1,9 +1,9 @@
-import { useCallback, useRef, useState } from "react";
-import { MobileAccountBar, MobileTradingPanel } from "../components/MobileTradingPanel.tsx";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MobileOption1Shell } from "../components/MobileOption1Shell.tsx";
 import { TradingBotPanel } from "../components/TradingBotPanel.tsx";
 import { NewsFeed as MarketNewsFeed } from "../components/TradingPowerFeatures.tsx";
 import { TradingViewTechnicalAnalysis } from "../components/TradingViewWidgets.tsx";
-import type { IndicatorType } from "../lib/indicators.ts";
+import { INDICATOR_REGISTRY, type IndicatorType } from "../lib/indicators.ts";
 import { useTradingBotRunner } from "../lib/trading-bot/useTradingBotRunner.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import type { PlaceOrderInput } from "../services/schemas.ts";
@@ -103,7 +103,16 @@ export function TradingPage() {
     "order" | "dom" | "watchlist" | "news" | "tv-analysis"
   >("order");
   const [showRightPanel, setShowRightPanel] = useState(true);
-  const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+  const [showMobileTools, setShowMobileTools] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : true,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 768px)");
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
   const [closingPositionId, setClosingPositionId] = useState<string | null>(null);
   const closePosition = useClosePosition();
   const closeAllPositions = useCloseAllPositions();
@@ -201,19 +210,145 @@ export function TradingPage() {
   );
   const ticks = useTradingStore((s) => s.ticks);
 
+  const tickDecimals = symbolInfo?.tickSize
+    ? String(symbolInfo.tickSize).split(".")[1]?.length || 2
+    : 2;
+
+  const chartElement = (
+    <ChartPanel
+      candles={replayCandles ?? candles ?? []}
+      selectedSymbol={selectedSymbol}
+      timeframe={replayCandles ? "1m" : timeframe}
+      isDark={isDark}
+      activeIndicators={activeIndicators}
+      drawingTool={drawingTool}
+      drawings={drawings}
+      onAddDrawing={addDrawing}
+      onUpdateDrawing={updateDrawing}
+      onRemoveDrawing={removeDrawing}
+      onDrawingComplete={() => setDrawingTool("none")}
+      onDrawingToolSelect={setDrawingTool}
+      onUndoDrawing={undoDrawing}
+      onRedoDrawing={redoDrawing}
+      magnetMode={chartPrefs.magnetMode}
+      stayInDrawingMode={chartPrefs.stayInDrawingMode}
+      positions={chartPositions}
+      orders={chartOrders}
+      tick={replayCandles ? undefined : tick}
+      liveCandle={replayCandles ? undefined : liveCandle}
+      pipDigits={pipDigits}
+      symbolInfo={symbolInfo}
+      onModifyPosition={handleChartModifyPosition}
+      replayTradeEvents={replayTradeEvents}
+      isReplaying={isReplaying}
+      activePlugins={activePlugins}
+      onTogglePlugin={handleTogglePlugin}
+      accountEquity={account?.equity ?? account?.balance ?? 0}
+      accountId={activeAccountId}
+      onQuickOrder={handleQuickOrder}
+      onClearDrawings={clearDrawings}
+      onClearIndicators={handleClearIndicators}
+    />
+  );
+
+  if (!isDesktop) {
+    return (
+      <MobileOption1Shell
+        selectedSymbol={selectedSymbol}
+        symbols={symbols}
+        onSymbolChange={setSelectedSymbol}
+        timeframe={timeframe}
+        onTimeframeChange={handleTimeframeChange}
+        tick={tick}
+        tickDecimals={tickDecimals}
+        balance={account?.balance ?? 0}
+        equity={account?.equity ?? account?.balance ?? 0}
+        positions={positions || []}
+        onClosePosition={handleMobileClosePosition}
+        onCloseAllPositions={handleMobileCloseAll}
+        closingPositionId={closingPositionId}
+        closingAll={closeAllPositions.isPending}
+        activeBotsCount={bots.filter((b) => b.enabled).length}
+        showTools={showMobileTools}
+        onToggleTools={() => setShowMobileTools((v) => !v)}
+        onPlaceOrder={(side, quantity) => {
+          if (!activeAccountId) {
+            toast.warning("No Account", "يرجى الانتظار لتحميل الحساب");
+            return;
+          }
+          void submitOrderDirect({
+            accountId: activeAccountId,
+            symbol: selectedSymbol,
+            side,
+            type: "MARKET",
+            quantity,
+          } as PlaceOrderInput)
+            .then(() => {
+              onOrderSuccess();
+              toast.success(
+                side === "BUY" ? "تم تنفيذ الشراء" : "تم تنفيذ البيع",
+                `${selectedSymbol} • ${quantity}`,
+              );
+            })
+            .catch(() => {
+              // Error toast handled by submitOrderDirect
+            });
+        }}
+        chartNode={
+          <div className="flex-1 flex flex-col min-h-0">
+            {showMobileTools && (
+              <div className="shrink-0 flex items-center gap-1 px-2 py-1.5 border-b border-border bg-[#0f1218] overflow-x-auto no-scrollbar">
+                {INDICATOR_REGISTRY.map((ind) => {
+                  const active = activeIndicators.includes(ind.type);
+                  return (
+                    <button
+                      key={ind.type}
+                      type="button"
+                      onClick={() => toggleIndicator(ind.type)}
+                      className={
+                        "px-2 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap border " +
+                        (active
+                          ? "bg-primary/20 border-primary text-primary"
+                          : "bg-secondary border-border text-muted-foreground")
+                      }
+                    >
+                      {ind.label}
+                    </button>
+                  );
+                })}
+                {drawings.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={clearDrawings}
+                    className="px-2 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap border border-red-500/40 text-red-300 bg-red-500/10"
+                  >
+                    مسح الرسومات
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="flex-1 min-h-0 relative">{chartElement}</div>
+          </div>
+        }
+        botNode={
+          <TradingBotPanel
+            symbols={symbols}
+            selectedSymbol={selectedSymbol}
+            bots={bots}
+            logs={botLogs}
+            onAddBot={addBot}
+            onToggleBot={toggleBot}
+            onDeleteBot={deleteBot}
+            onJumpToBot={(sym, tf) => handleJumpToBot(sym, tf)}
+          />
+        }
+      />
+    );
+  }
+
   return (
 
     <div className="flex flex-col h-full overflow-hidden">
-      {/* ── Mobile Account Bar (small screens only) ────── */}
-      <div className="md:hidden">
-        <MobileAccountBar
-          balance={account?.balance ?? 0}
-          equity={account?.equity ?? account?.balance ?? 0}
-          margin={account?.margin ?? 0}
-          pnl={positionPnl}
-        />
-      </div>
-
       {/* ── Top Toolbar ──────────────────────────────────── */}
       <ChartToolbar
         selectedSymbol={selectedSymbol}
@@ -378,76 +513,6 @@ export function TradingPage() {
           </div>
         )}
       </div>
-
-      {/* ── Mobile Trading Panel (small screens only) ──── */}
-      <div className="md:hidden">
-        {!mobilePanelOpen && (
-          <button
-            onClick={() => setMobilePanelOpen(true)}
-            className="fixed bottom-20 right-4 z-40 bg-primary text-primary-foreground rounded-full w-14 h-14 flex items-center justify-center shadow-lg active:scale-95 transition-transform"
-          >
-            <span className="text-2xl font-bold">$</span>
-          </button>
-        )}
-        {mobilePanelOpen && (
-          <div className="fixed inset-x-0 bottom-0 z-50 max-h-[70vh] overflow-y-auto bg-card border-t border-border rounded-t-2xl shadow-2xl safe-area-bottom">
-            <div className="flex justify-center py-1">
-              <button
-                onClick={() => setMobilePanelOpen(false)}
-                className="w-10 h-1.5 rounded-full bg-muted-foreground/30"
-              />
-            </div>
-            <MobileTradingPanel
-              symbol={selectedSymbol}
-              bid={tick?.bid}
-              ask={tick?.ask}
-              accountBalance={account?.balance ?? 0}
-              positions={positions || []}
-              onClosePosition={handleMobileClosePosition}
-              onCloseAllPositions={handleMobileCloseAll}
-              closingPositionId={closingPositionId}
-              closingAll={closeAllPositions.isPending}
-              botPanel={
-                <TradingBotPanel
-                  symbols={symbols}
-                  selectedSymbol={selectedSymbol}
-                  bots={bots}
-                  logs={botLogs}
-                  onAddBot={addBot}
-                  onToggleBot={toggleBot}
-                  onDeleteBot={deleteBot}
-                  onJumpToBot={(sym, tf) => handleJumpToBot(sym, tf)}
-                />
-              }
-              onPlaceOrder={(order) => {
-                if (oneClick) {
-                  void submitOrderDirect({
-                    ...order,
-                    accountId: activeAccountId!,
-                  } as PlaceOrderInput)
-                    .then(onOrderSuccess)
-                    .catch(() => {
-                      // Already reported by submitOrderDirect.
-                    });
-                  setMobilePanelOpen(false);
-                  return;
-                }
-                setConfirmOrder({
-                  ...(order as PlaceOrderInput),
-                  accountId: activeAccountId!,
-                  _submit: () =>
-                    submitOrderDirect({
-                      ...order,
-                      accountId: activeAccountId!,
-                    } as PlaceOrderInput),
-                });
-                setMobilePanelOpen(false);
-              }}
-            />
-          </div>
-        )}
-      </div>
-
     </div>
   );
 }

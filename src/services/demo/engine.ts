@@ -777,6 +777,29 @@ export function mark(symbol: string, price: number): void {
   if (changed) settle();
 }
 
+/** Add funds to the paper-trading account balance and persist immediately. */
+export function topUpBalance(amount: number): number {
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new EngineError("INVALID_AMOUNT", "Amount must be a positive number");
+  }
+  const rounded = money(amount);
+  account.balance = money(account.balance + rounded);
+  account.updatedAt = new Date().toISOString();
+  settle();
+  return account.balance;
+}
+
+/** Set the paper-trading account balance to a specific amount and persist immediately. */
+export function setBalance(amount: number): number {
+  if (!Number.isFinite(amount) || amount < 0) {
+    throw new EngineError("INVALID_AMOUNT", "Amount must be zero or positive");
+  }
+  account.balance = money(amount);
+  account.updatedAt = new Date().toISOString();
+  settle();
+  return account.balance;
+}
+
 /** Test seam: reset every engine mutable so suites start from a clean account. */
 export function __resetForTests(): void {
   positions.length = 0;
