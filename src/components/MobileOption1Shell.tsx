@@ -415,7 +415,7 @@ export function MobileOption1Shell({
 
       {/* ── OPEN POSITIONS TAB ── */}
       {tab === "open" && (
-        <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 pb-6 space-y-2.5">
           <div className="flex items-center justify-between rounded-2xl bg-[#131722] border border-border p-3">
             <div>
               <div className="text-[11px] text-muted-foreground">
@@ -492,7 +492,7 @@ export function MobileOption1Shell({
 
       {/* ── CLOSED POSITIONS / HISTORY TAB ── */}
       {tab === "closed" && (
-        <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 pb-6 space-y-2.5">
           <div className="text-sm font-bold px-1">
             {isAr ? `سجل الصفقات المقفولة (${closedPositions.length})` : `Closed Trades (${closedPositions.length})`}
           </div>
@@ -538,7 +538,7 @@ export function MobileOption1Shell({
 
       {/* ── REPORTS TAB ── */}
       {tab === "reports" && (
-        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 pb-6 space-y-3">
           <div className="rounded-2xl bg-[#131722] border border-border p-4 flex items-center justify-between">
             <div>
               <div className="text-xs text-muted-foreground">{isAr ? "الرصيد الحالي" : "Balance"}</div>
@@ -608,7 +608,7 @@ export function MobileOption1Shell({
 
       {/* ── BOT TAB ── */}
       {tab === "bot" && (
-        <div className="flex-1 overflow-y-auto bg-[#0b0e13]">{botNode}</div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain bg-[#0b0e13]">{botNode}</div>
       )}
 
       {/* ── Bottom Navigation Bar (5 clear labeled tabs) ── */}
@@ -657,7 +657,7 @@ export function MobileOption1Shell({
                 value={symbolQuery}
                 onChange={(e) => setSymbolQuery(e.target.value)}
                 placeholder={isAr ? "ابحث: BTC, ذهب, XAUUSD, EURUSD..." : "Search: BTC, Gold, XAUUSD, EURUSD..."}
-                className="flex-1 bg-transparent text-sm outline-none"
+                className="flex-1 min-w-0 bg-transparent text-sm outline-none"
               />
               <button
                 type="button"

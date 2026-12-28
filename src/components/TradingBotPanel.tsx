@@ -100,17 +100,17 @@ export function TradingBotPanel({
   const levelSpec = BOT_LEVELS[level];
 
   return (
-    <div className="p-3 space-y-3 text-xs max-h-[60vh] overflow-y-auto">
+    <div className="p-3 pb-6 space-y-3 text-xs">
       {/* Header + API Key toggle */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 font-bold text-sm text-foreground">
-          <Bot className="h-4 w-4 text-primary" />
-          <span>{isAr ? "بوت التداول الآلي (تجريبي)" : "Auto Trading Bot (Paper)"}</span>
+        <div className="flex items-center gap-1.5 font-bold text-sm text-foreground min-w-0">
+          <Bot className="h-4 w-4 text-primary shrink-0" />
+          <span className="truncate">{isAr ? "بوت التداول الآلي (تجريبي)" : "Auto Trading Bot (Paper)"}</span>
         </div>
         <button
           type="button"
           onClick={() => setShowApiKey((v) => !v)}
-          className="flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-secondary hover:bg-secondary/80 text-[11px]"
+          className="flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-secondary hover:bg-secondary/80 text-[11px] shrink-0"
         >
           <KeyRound className="h-3 w-3 text-amber-400" />
           <span>{isAr ? "مفتاح فوركس" : "Forex Key"}</span>
@@ -131,12 +131,12 @@ export function TradingBotPanel({
               value={tdKey}
               onChange={(e) => setTdKey(e.target.value)}
               placeholder="Twelve Data API Key..."
-              className="flex-1 px-2 py-1.5 rounded-lg bg-background border border-border font-mono text-[11px]"
+              className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-background border border-border font-mono text-[11px]"
             />
             <button
               type="button"
               onClick={handleSaveTdKey}
-              className="px-3 py-1.5 rounded-lg bg-amber-500 text-black font-bold text-[11px]"
+              className="px-3 py-1.5 rounded-lg bg-amber-500 text-black font-bold text-[11px] shrink-0"
             >
               {isAr ? "حفظ" : "Save"}
             </button>
@@ -155,13 +155,13 @@ export function TradingBotPanel({
             value={symbolQuery}
             onChange={(e) => setSymbolQuery(e.target.value)}
             placeholder={isAr ? "ابحث: BTC, ذهب, EURUSD..." : "Search: BTC, Gold, EURUSD..."}
-            className="flex-1 px-2.5 py-1.5 rounded-lg bg-background border border-border text-[11px]"
+            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-background border border-border text-[11px]"
           />
-          <span className="px-2.5 py-1.5 rounded-lg bg-primary/20 text-primary font-mono font-bold text-[11px]">
+          <span className="px-2.5 py-1.5 rounded-lg bg-primary/20 text-primary font-mono font-bold text-[11px] shrink-0">
             {symbol}
           </span>
         </div>
-        <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+        <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
           {filteredSymbols.map((s) => (
             <button
               key={s.name}
