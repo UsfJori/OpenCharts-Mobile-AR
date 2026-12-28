@@ -1,0 +1,48 @@
+name: Build OpenCharts Mobile APK (AR/EN + Binance)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Build OpenCharts Web Bundle (Binance Live)
+        env:
+          VITE_ADAPTER: binance
+          BASE_PATH: ./
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Copy built web assets into Android app
+        run: |
+          rm -rf android-app/app/src/main/assets
+          mkdir -p android-app/app/src/main/assets
+          cp -r dist/* android-app/app/src/main/assets/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build Android Debug APK
+        working-directory: android-app
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenCharts-Mobile-AR-APK
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
