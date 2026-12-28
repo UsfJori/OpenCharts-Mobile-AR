@@ -6,6 +6,8 @@ import type { IndicatorType } from "../lib/indicators.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
 import type { PlaceOrderInput } from "../services/schemas.ts";
 import { updateChartPreferences } from "../hooks/useChartPreferences.ts";
+import { useCloseAllPositions, useClosePosition } from "../services/queries.ts";
+import { toast } from "../services/toast.ts";
 import { useTradingStore } from "../services/store.tsx";
 import { useTerminal } from "../terminal/use-terminal.ts";
 import { BottomPanel } from "./trading/BottomPanel.tsx";
@@ -100,6 +102,33 @@ export function TradingPage() {
   >("order");
   const [showRightPanel, setShowRightPanel] = useState(true);
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+  const [closingPositionId, setClosingPositionId] = useState<string | null>(null);
+  const closePosition = useClosePosition();
+  const closeAllPositions = useCloseAllPositions();
+
+  const handleMobileClosePosition = useCallback(
+    (positionId: string) => {
+      if (!activeAccountId) return;
+      setClosingPositionId(positionId);
+      closePosition.mutate(
+        { positionId, accountId: activeAccountId },
+        {
+          onSuccess: () => toast.success("Position Closed", "تم إغلاق الصفقة"),
+          onError: () => toast.error("Close Failed", "تعذر إغلاق الصفقة"),
+          onSettled: () => setClosingPositionId(null),
+        },
+      );
+    },
+    [activeAccountId, closePosition],
+  );
+
+  const handleMobileCloseAll = useCallback(() => {
+    if (!activeAccountId) return;
+    closeAllPositions.mutate(activeAccountId, {
+      onSuccess: () => toast.success("All Closed", "تم إغلاق جميع الصفقات"),
+      onError: () => toast.error("Close Failed", "تعذر إغلاق الصفقات"),
+    });
+  }, [activeAccountId, closeAllPositions]);
 
   // ── Vertical resize: chart vs bottom panel ──
   const [bottomPanelHeight, setBottomPanelHeight] = useState(() => {
@@ -355,7 +384,12 @@ export function TradingPage() {
               symbol={selectedSymbol}
               bid={tick?.bid}
               ask={tick?.ask}
+              accountBalance={account?.balance ?? 0}
               positions={positions || []}
+              onClosePosition={handleMobileClosePosition}
+              onCloseAllPositions={handleMobileCloseAll}
+              closingPositionId={closingPositionId}
+              closingAll={closeAllPositions.isPending}
               onPlaceOrder={(order) => {
                 if (oneClick) {
                   void submitOrderDirect({

@@ -7,6 +7,7 @@
 import { useState, useRef, useCallback } from "react";
 import { cn } from "@/lib/utils";
 import { useInstrumentLabels } from "../hooks/useInstrumentLabels.ts";
+import { useLanguage } from "../i18n/index.tsx";
 
 interface MobilePosition {
   id: string;
@@ -64,6 +65,8 @@ export function MobileTradingPanel({
   closingAll = false,
 }: MobileTradingPanelProps) {
   const { formatQty } = useInstrumentLabels();
+  const { lang, t } = useLanguage();
+  const isAr = lang === "ar";
   const spread = spreadProp ?? ask - bid;
   const [activeTab, setActiveTab] = useState<Tab>("order");
   const [orderType, setOrderType] = useState<"MARKET" | "LIMIT" | "STOP">("MARKET");
@@ -119,9 +122,12 @@ export function MobileTradingPanel({
       {/* Tab bar */}
       <div className="flex border-b border-slate-700">
         {[
-          { key: "order" as const, label: "Order" },
-          { key: "positions" as const, label: `Positions (${positions.length})` },
-          { key: "alerts" as const, label: "Alerts" },
+          { key: "order" as const, label: isAr ? "أمر" : "Order" },
+          {
+            key: "positions" as const,
+            label: isAr ? `الصفقات (${positions.length})` : `Positions (${positions.length})`,
+          },
+          { key: "alerts" as const, label: isAr ? "التنبيهات" : "Alerts" },
         ].map((tab) => (
           <button
             key={tab.key}
@@ -143,24 +149,24 @@ export function MobileTradingPanel({
         <div className="p-3 space-y-3">
           {/* Symbol + Spread */}
           <div className="flex items-center justify-between">
-            <span className="text-sm font-bold text-white">{symbol}</span>
+            <span className="text-sm font-bold text-white font-mono">{symbol}</span>
             <span className="text-xs text-slate-500">
-              Spread: <span className="text-amber-400">{spread.toFixed(1)} pts</span>
+              {t("Spread")}: <span className="text-amber-400 font-mono">{spread.toFixed(1)} pts</span>
             </span>
           </div>
 
           {/* Order type selector */}
           <div className="flex gap-1.5">
-            {(["MARKET", "LIMIT", "STOP"] as const).map((t) => (
+            {(["MARKET", "LIMIT", "STOP"] as const).map((ot) => (
               <button
-                key={t}
-                onClick={() => setOrderType(t)}
+                key={ot}
+                onClick={() => setOrderType(ot)}
                 className={cn(
                   "flex-1 py-2 rounded-lg text-xs font-medium transition",
-                  orderType === t ? "bg-violet-600 text-white" : "bg-slate-800 text-slate-400",
+                  orderType === ot ? "bg-violet-600 text-white" : "bg-slate-800 text-slate-400",
                 )}
               >
-                {t}
+                {ot === "MARKET" ? t("Market") : ot === "LIMIT" ? t("Limit") : t("Stop")}
               </button>
             ))}
           </div>
@@ -255,14 +261,14 @@ export function MobileTradingPanel({
               onClick={() => handleOrder("SELL")}
               className="py-4 rounded-xl bg-red-600 hover:bg-red-500 active:bg-red-700 active:scale-[0.98] text-white font-bold transition-all"
             >
-              <div className="text-lg">SELL</div>
+              <div className="text-lg">{t("SELL")}</div>
               <div className="text-xs font-mono opacity-80">{bid.toFixed(5)}</div>
             </button>
             <button
               onClick={() => handleOrder("BUY")}
               className="py-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 active:scale-[0.98] text-white font-bold transition-all"
             >
-              <div className="text-lg">BUY</div>
+              <div className="text-lg">{t("BUY")}</div>
               <div className="text-xs font-mono opacity-80">{ask.toFixed(5)}</div>
             </button>
           </div>
@@ -270,9 +276,9 @@ export function MobileTradingPanel({
           {/* Account info */}
           <div className="flex justify-between text-xs text-slate-500 pt-1">
             <span>
-              Balance: ${accountBalance.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+              {t("Balance")}: <span className="font-mono">${accountBalance.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
             </span>
-            <span>Open: {openPositionCount} pos</span>
+            <span>{isAr ? `مفتوح: ${openPositionCount} صفقة` : `Open: ${openPositionCount} pos`}</span>
           </div>
         </div>
       )}
@@ -281,13 +287,13 @@ export function MobileTradingPanel({
       {activeTab === "positions" && (
         <div className="p-3 space-y-2 max-h-[50vh] overflow-y-auto">
           {positions.length === 0 ? (
-            <div className="text-center py-8 text-slate-500 text-sm">No open positions</div>
+            <div className="text-center py-8 text-slate-500 text-sm">{t("No open positions")}</div>
           ) : (
             <>
               {/* Total P&L bar */}
               <div className="flex items-center justify-between bg-slate-800/60 rounded-lg p-2.5">
                 <span className="text-xs text-slate-400">
-                  Total P&L ({positions.length} positions)
+                  {isAr ? `إجمالي الربح/الخسارة (${positions.length} صفقات)` : `Total P&L (${positions.length} positions)`}
                 </span>
                 <span
                   className={cn(
@@ -320,10 +326,10 @@ export function MobileTradingPanel({
                               : "bg-red-500/20 text-red-400",
                           )}
                         >
-                          {posSide}
+                          {posSide === "BUY" ? t("BUY") : t("SELL")}
                         </span>
-                        <span className="text-sm font-medium text-white">{posSymbol}</span>
-                        <span className="text-xs text-slate-500">
+                        <span className="text-sm font-medium text-white font-mono">{posSymbol}</span>
+                        <span className="text-xs text-slate-500 font-mono">
                           {formatQty(pos.quantity ?? 0)}
                         </span>
                       </div>
@@ -336,22 +342,24 @@ export function MobileTradingPanel({
                         {posPnl >= 0 ? "+" : ""}${posPnl.toFixed(2)}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between mt-1.5">
                       <span className="text-xs text-slate-500 font-mono">
-                        Entry: {pos.entryPrice?.toFixed(5) ?? "—"}
+                        {t("Entry")}: {pos.entryPrice?.toFixed(5) ?? "—"}
                       </span>
                       {onClosePosition && (
                         <button
                           onClick={() => onClosePosition(pos.id)}
                           disabled={closingPositionId === pos.id || closingAll}
                           className={cn(
-                            "px-3 py-1.5 rounded-lg text-xs font-medium transition active:scale-95",
+                            "px-3.5 py-1.5 rounded-lg text-xs font-bold transition active:scale-95",
                             closingPositionId === pos.id
                               ? "bg-slate-700/50 text-slate-500 cursor-not-allowed"
-                              : "bg-slate-700 hover:bg-red-600/40 active:bg-red-600/60 text-slate-300 hover:text-white",
+                              : "bg-red-600/25 hover:bg-red-600/40 active:bg-red-600/60 text-red-300 border border-red-500/40",
                           )}
                         >
-                          {closingPositionId === pos.id ? "Closing…" : "Close"}
+                          {closingPositionId === pos.id
+                            ? (isAr ? "جاري الإغلاق…" : "Closing…")
+                            : (isAr ? "إغلاق الصفقة" : "Close")}
                         </button>
                       )}
                     </div>
@@ -368,10 +376,12 @@ export function MobileTradingPanel({
                     "w-full py-3 rounded-xl text-sm font-semibold transition active:scale-[0.98]",
                     closingAll
                       ? "bg-slate-700/30 text-slate-500 cursor-not-allowed"
-                      : "bg-red-600/20 hover:bg-red-600/30 active:bg-red-600/40 text-red-400",
+                      : "bg-red-600/25 hover:bg-red-600/35 active:bg-red-600/45 text-red-300 border border-red-500/40",
                   )}
                 >
-                  {closingAll ? "Closing All…" : "Close All Positions"}
+                  {closingAll
+                    ? (isAr ? "جاري إغلاق الكل…" : "Closing All…")
+                    : (isAr ? "إغلاق جميع الصفقات" : "Close All Positions")}
                 </button>
               )}
             </>
