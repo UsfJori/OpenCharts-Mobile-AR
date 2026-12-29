@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Activity,
+  ArrowDown,
+  ArrowUp,
   BarChart2,
   Bot,
   ChevronDown,
+  Clock,
+  CopyPlus,
   FileBarChart2,
   FolderOpen,
   History,
   KeyRound,
+  Lock,
   Minus,
   Plus,
   Search,
@@ -20,9 +25,27 @@ import { LanguageToggleButton, useLanguage } from "../i18n/index.tsx";
 import { cn, formatCurrency, formatDate, formatNumber, pnlClass } from "../lib/utils.ts";
 import {
   getClosedPositions,
+  getLastPrice,
+  mark,
   setBalance,
   topUpBalance,
 } from "../services/demo/engine.ts";
+import {
+  BINARY_AMOUNT_STEPS,
+  BINARY_EXPIRIES,
+  calculateCashOutValue,
+  doubleUpBinaryTrade,
+  formatDurationLabel,
+  getBinaryPayoutRate,
+  getBinaryStats,
+  openBinaryTrade,
+  rolloverBinaryTrade,
+  sellBinaryTradeEarly,
+  setBinaryPayoutRate,
+  type BinaryClosedTrade,
+  type BinaryTrade,
+  type TradingMode,
+} from "../services/demo/binaryEngine.ts";
 import type { Position } from "../services/schemas.ts";
 import {
   FOREX_METAL_MAP,
@@ -31,7 +54,6 @@ import {
 } from "../services/twelveData.ts";
 import { toast } from "../services/toast.ts";
 import { safeStorage } from "../lib/safe-storage.ts";
-import { mark } from "../services/demo/engine.ts";
 import type { Timeframe } from "../pages/trading/constants.ts";
 
 export type MobileNavTab = "trade" | "open" | "closed" | "reports" | "bot";
@@ -63,12 +85,29 @@ export interface MobileOption1ShellProps {
   onToggleTools?: () => void;
   showTools?: boolean;
   activeBotsCount: number;
+  tradingMode: TradingMode;
+  onTradingModeChange: (mode: TradingMode) => void;
+  binaryOpen: BinaryTrade[];
+  binaryClosed: BinaryClosedTrade[];
+  getLivePrice: (symbol: string) => number;
+  onBinaryChange: () => void;
   chartNode: ReactNode;
   botNode: ReactNode;
 }
 
 const MOBILE_TIMEFRAMES: Timeframe[] = ["1m", "5m", "15m", "1h", "4h"];
 const LOT_STEPS = [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5];
+
+function formatCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) {
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
 
 export function MobileOption1Shell({
   selectedSymbol,
@@ -89,6 +128,12 @@ export function MobileOption1Shell({
   onToggleTools,
   showTools = false,
   activeBotsCount,
+  tradingMode,
+  onTradingModeChange,
+  binaryOpen,
+  binaryClosed,
+  getLivePrice,
+  onBinaryChange,
   chartNode,
   botNode,
 }: MobileOption1ShellProps) {
@@ -97,6 +142,13 @@ export function MobileOption1Shell({
 
   const [tab, setTab] = useState<MobileNavTab>("trade");
   const [lotSize, setLotSize] = useState(0.1);
+  const [binaryAmount, setBinaryAmount] = useState(50);
+  const [binaryExpiryMs, setBinaryExpiryMs] = useState(60_000);
+  const [closedFilter, setClosedFilter] = useState<"all" | "normal" | "binary">("all");
+  const [payoutInput, setPayoutInput] = useState(() =>
+    String(Math.round(getBinaryPayoutRate() * 100)),
+  );
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [showSymbolModal, setShowSymbolModal] = useState(false);
   const [symbolQuery, setSymbolQuery] = useState("");
   const [symbolCat, setSymbolCat] = useState<string>("ALL");
@@ -115,6 +167,15 @@ export function MobileOption1Shell({
 
   const isForexOrMetal = FOREX_METAL_MAP.has(selectedSymbol);
   const hasTdKey = Boolean(getTwelveDataApiKey());
+  const payoutRate = getBinaryPayoutRate();
+  const payoutPct = Math.round(payoutRate * 100);
+
+  // 1-second clock for live countdown timers and early cash-out quotes
+  useEffect(() => {
+    if (binaryOpen.length === 0) return;
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [binaryOpen.length]);
 
   // Live 15-second polling for active Forex/Metals symbol when Twelve Data API key is configured
   useEffect(() => {
@@ -175,6 +236,11 @@ export function MobileOption1Shell({
     return { total, wins, losses, realizedPnl, winRate, best, worst };
   }, [closedPositions]);
 
+  const binaryStats = useMemo(() => {
+    return getBinaryStats();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [binaryClosed.length, tab, balance]);
+
   const toggleFavorite = (sym: string) => {
     setFavorites((prev) => {
       const next = new Set(prev);
@@ -208,6 +274,100 @@ export function MobileOption1Shell({
     setLotSize(LOT_STEPS[nextIdx]!);
   };
 
+  const stepBinaryAmount = (dir: -1 | 1) => {
+    const idx = BINARY_AMOUNT_STEPS.findIndex((v) => v >= binaryAmount);
+    const cur = idx === -1 ? 3 : idx;
+    const nextIdx = Math.max(0, Math.min(BINARY_AMOUNT_STEPS.length - 1, cur + dir));
+    setBinaryAmount(BINARY_AMOUNT_STEPS[nextIdx]!);
+  };
+
+  const handleOpenBinary = (direction: "UP" | "DOWN") => {
+    const entry = liveMid > 0 ? liveMid : getLastPrice(selectedSymbol);
+    try {
+      const trade = openBinaryTrade({
+        symbol: selectedSymbol,
+        direction,
+        amount: binaryAmount,
+        durationMs: binaryExpiryMs,
+        entryPrice: entry > 0 ? entry : undefined,
+        payoutRate,
+        source: "MANUAL",
+      });
+      onBinaryChange();
+      toast.success(
+        direction === "UP"
+          ? isAr ? "تم فتح صفقة صعود ↑" : "CALL (UP) Opened ↑"
+          : isAr ? "تم فتح صفقة هبوط ↓" : "PUT (DOWN) Opened ↓",
+        `${trade.symbol} • $${trade.amount} • ${formatDurationLabel(trade.durationMs)} (+${payoutPct}%)`,
+      );
+    } catch (err) {
+      toast.error(
+        isAr ? "تعذر فتح الصفقة" : "Could not open trade",
+        err instanceof Error ? err.message : "",
+      );
+    }
+  };
+
+  const handleSellEarly = (trade: BinaryTrade) => {
+    const live = getLivePrice(trade.symbol) || getLastPrice(trade.symbol) || trade.entryPrice;
+    try {
+      const closed = sellBinaryTradeEarly(trade.id, live);
+      onBinaryChange();
+      toast.success(
+        isAr ? "تم البيع المبكر" : "Sold Early",
+        `${closed.symbol} • ${closed.profit >= 0 ? "+" : ""}${formatCurrency(closed.profit, 2)}`,
+      );
+    } catch (err) {
+      toast.warning(
+        isAr ? "البيع المبكر مقفل" : "Early sell unavailable",
+        isAr ? "البيع المبكر يتقفل آخر 15 ثانية" : "Locked in the last 15 seconds",
+      );
+      void err;
+    }
+  };
+
+  const handleRollover = (trade: BinaryTrade) => {
+    const extraMs = trade.durationMs >= 15 * 60_000 ? 5 * 60_000 : 60_000;
+    try {
+      rolloverBinaryTrade(trade.id, extraMs);
+      onBinaryChange();
+      toast.success(
+        isAr ? "تم تمديد الوقت" : "Time Extended",
+        `${trade.symbol} • +${formatDurationLabel(extraMs)}`,
+      );
+    } catch {
+      toast.error(isAr ? "تعذر التمديد" : "Rollover failed", "");
+    }
+  };
+
+  const handleDoubleUp = (trade: BinaryTrade) => {
+    const live = getLivePrice(trade.symbol) || getLastPrice(trade.symbol) || trade.entryPrice;
+    try {
+      doubleUpBinaryTrade(trade.id, live);
+      onBinaryChange();
+      toast.success(
+        isAr ? "تم تعزيز الصفقة" : "Double Up Opened",
+        `${trade.symbol} • $${trade.amount}`,
+      );
+    } catch (err) {
+      toast.error(
+        isAr ? "تعذر التعزيز" : "Double up failed",
+        err instanceof Error ? err.message : "",
+      );
+    }
+  };
+
+  const handleSavePayout = () => {
+    const pct = parseFloat(payoutInput);
+    if (!Number.isFinite(pct) || pct < 10 || pct > 150) {
+      toast.warning(isAr ? "نسبة غير صالحة" : "Invalid %", isAr ? "أدخل نسبة بين 10 و 150" : "Enter 10 - 150");
+      return;
+    }
+    setBinaryPayoutRate(pct / 100);
+    onBinaryChange();
+    toast.success(isAr ? "تم تحديث نسبة العائد" : "Payout Updated", `${pct}%`);
+  };
+
   const handleConfirmTopUp = () => {
     const val = parseFloat(topUpAmount);
     if (!Number.isFinite(val) || (topUpMode === "add" ? val <= 0 : val < 0)) {
@@ -216,6 +376,7 @@ export function MobileOption1Shell({
     }
     try {
       const next = topUpMode === "add" ? topUpBalance(val) : setBalance(val);
+      onBinaryChange();
       toast.success(
         isAr ? "تم تحديث الرصيد" : "Balance Updated",
         `${isAr ? "الرصيد الجديد:" : "New balance:"} ${formatCurrency(next, 2)}`,
@@ -226,13 +387,15 @@ export function MobileOption1Shell({
     }
   };
 
+  const totalOpenCount = positions.length + binaryOpen.length;
+
   const navItems: Array<{ key: MobileNavTab; label: string; icon: typeof Activity; badge?: number }> = [
     { key: "trade", label: isAr ? "التداول" : "Trade", icon: BarChart2 },
     {
       key: "open",
       label: isAr ? "المفتوحة" : "Open",
       icon: FolderOpen,
-      badge: positions.length > 0 ? positions.length : undefined,
+      badge: totalOpenCount > 0 ? totalOpenCount : undefined,
     },
     { key: "closed", label: isAr ? "المقفولة" : "Closed", icon: History },
     { key: "reports", label: isAr ? "التقارير" : "Reports", icon: FileBarChart2 },
@@ -289,6 +452,42 @@ export function MobileOption1Shell({
           <LanguageToggleButton />
         </div>
       </header>
+
+      {/* ── Mode Toggle Bar: Normal vs Binary (80%) ── */}
+      <div className="shrink-0 grid grid-cols-2 gap-1 px-2.5 py-1.5 bg-[#0b0e13] border-b border-border/60">
+        <button
+          type="button"
+          onClick={() => onTradingModeChange("normal")}
+          className={cn(
+            "py-1.5 rounded-xl text-xs font-bold transition",
+            tradingMode === "normal"
+              ? "bg-secondary text-foreground border border-border shadow-sm"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {isAr ? "تداول عادي (لوت)" : "Normal (Lot)"}
+        </button>
+        <button
+          type="button"
+          onClick={() => onTradingModeChange("binary")}
+          className={cn(
+            "py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5",
+            tradingMode === "binary"
+              ? "bg-amber-500 text-black shadow-sm"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <span>{isAr ? "بيناري (وقت محدد)" : "Binary (Fixed)"}</span>
+          <span
+            className={cn(
+              "px-1.5 py-0.5 rounded-md font-mono text-[10px] font-extrabold",
+              tradingMode === "binary" ? "bg-black/20 text-black" : "bg-amber-500/20 text-amber-300",
+            )}
+          >
+            +{payoutPct}%
+          </span>
+        </button>
+      </div>
 
       {/* ── Main Content Area ── */}
       {tab === "trade" && (
@@ -355,71 +554,284 @@ export function MobileOption1Shell({
           </div>
 
           {/* Compact IQ Option / ExpertOption-style Order Controls */}
-          <div className="shrink-0 px-3 pt-2 pb-2.5 bg-[#0f1218] border-t border-border space-y-2">
-            {/* Lot Size Stepper */}
-            <div className="flex items-center justify-between rounded-xl bg-secondary/80 border border-border px-2 py-1.5">
-              <button
-                type="button"
-                onClick={() => stepLot(-1)}
-                className="w-9 h-8 flex items-center justify-center rounded-lg bg-background border border-border active:scale-95"
-              >
-                <Minus className="h-4 w-4" />
-              </button>
-              <div className="flex flex-col items-center">
-                <span className="text-[10px] text-muted-foreground leading-none">
-                  {isAr ? "حجم الصفقة (لوت)" : "Lot Size"}
-                </span>
-                <span className="font-mono font-bold text-base tabular-nums leading-tight">
-                  {lotSize.toFixed(2)}
-                </span>
+          {tradingMode === "normal" ? (
+            <div className="shrink-0 px-3 pt-2 pb-2.5 bg-[#0f1218] border-t border-border space-y-2">
+              {/* Lot Size Stepper */}
+              <div className="flex items-center justify-between rounded-xl bg-secondary/80 border border-border px-2 py-1.5">
+                <button
+                  type="button"
+                  onClick={() => stepLot(-1)}
+                  className="w-9 h-8 flex items-center justify-center rounded-lg bg-background border border-border active:scale-95"
+                >
+                  <Minus className="h-4 w-4" />
+                </button>
+                <div className="flex flex-col items-center">
+                  <span className="text-[10px] text-muted-foreground leading-none">
+                    {isAr ? "حجم الصفقة (لوت)" : "Lot Size"}
+                  </span>
+                  <span className="font-mono font-bold text-base tabular-nums leading-tight">
+                    {lotSize.toFixed(2)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => stepLot(1)}
+                  className="w-9 h-8 flex items-center justify-center rounded-lg bg-background border border-border active:scale-95"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => stepLot(1)}
-                className="w-9 h-8 flex items-center justify-center rounded-lg bg-background border border-border active:scale-95"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-            </div>
 
-            {/* Big Side-by-Side BUY / SELL Buttons */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => onPlaceOrder("BUY", lotSize)}
-                className="py-3 rounded-2xl bg-[#0ecb81] hover:bg-[#0cb874] active:scale-[0.98] text-black font-extrabold text-base shadow-lg transition flex items-center justify-center gap-1.5"
-              >
-                <span>{isAr ? "شراء" : "BUY"}</span>
-                {effectiveAsk > 0 && (
-                  <span className="font-mono text-xs opacity-80 tabular-nums">
-                    {formatNumber(effectiveAsk, Math.min(tickDecimals, 2))}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => onPlaceOrder("SELL", lotSize)}
-                className="py-3 rounded-2xl bg-[#f6465d] hover:bg-[#e53a50] active:scale-[0.98] text-white font-extrabold text-base shadow-lg transition flex items-center justify-center gap-1.5"
-              >
-                <span>{isAr ? "بيع" : "SELL"}</span>
-                {effectiveBid > 0 && (
-                  <span className="font-mono text-xs opacity-90 tabular-nums">
-                    {formatNumber(effectiveBid, Math.min(tickDecimals, 2))}
-                  </span>
-                )}
-              </button>
+              {/* Big Side-by-Side BUY / SELL Buttons */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onPlaceOrder("BUY", lotSize)}
+                  className="py-3 rounded-2xl bg-[#0ecb81] hover:bg-[#0cb874] active:scale-[0.98] text-black font-extrabold text-base shadow-lg transition flex items-center justify-center gap-1.5"
+                >
+                  <span>{isAr ? "شراء" : "BUY"}</span>
+                  {effectiveAsk > 0 && (
+                    <span className="font-mono text-xs opacity-80 tabular-nums">
+                      {formatNumber(effectiveAsk, Math.min(tickDecimals, 2))}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPlaceOrder("SELL", lotSize)}
+                  className="py-3 rounded-2xl bg-[#f6465d] hover:bg-[#e53a50] active:scale-[0.98] text-white font-extrabold text-base shadow-lg transition flex items-center justify-center gap-1.5"
+                >
+                  <span>{isAr ? "بيع" : "SELL"}</span>
+                  {effectiveBid > 0 && (
+                    <span className="font-mono text-xs opacity-90 tabular-nums">
+                      {formatNumber(effectiveBid, Math.min(tickDecimals, 2))}
+                    </span>
+                  )}
+                </button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="shrink-0 px-3 pt-2 pb-2.5 bg-[#0f1218] border-t border-amber-500/35 space-y-2">
+              {/* Expiry Duration Chips */}
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                <Clock className="h-3.5 w-3.5 text-amber-400 shrink-0 me-0.5" />
+                {BINARY_EXPIRIES.map((exp) => (
+                  <button
+                    key={exp.ms}
+                    type="button"
+                    onClick={() => setBinaryExpiryMs(exp.ms)}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold shrink-0 border transition",
+                      binaryExpiryMs === exp.ms
+                        ? "bg-amber-400 text-black border-amber-400"
+                        : "bg-secondary/80 text-muted-foreground border-border",
+                    )}
+                  >
+                    {exp.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Stake Amount Stepper + Potential Profit */}
+              <div className="flex items-center gap-2">
+                <div className="flex-1 flex items-center justify-between rounded-xl bg-secondary/80 border border-border px-2 py-1">
+                  <button
+                    type="button"
+                    onClick={() => stepBinaryAmount(-1)}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-background border border-border active:scale-95"
+                  >
+                    <Minus className="h-4 w-4" />
+                  </button>
+                  <div className="flex flex-col items-center">
+                    <span className="text-[10px] text-muted-foreground leading-none">
+                      {isAr ? "المبلغ ($)" : "Amount ($)"}
+                    </span>
+                    <span className="font-mono font-bold text-base tabular-nums leading-tight">
+                      ${binaryAmount}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => stepBinaryAmount(1)}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-background border border-border active:scale-95"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="shrink-0 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex flex-col items-center min-w-[96px]">
+                  <span className="text-[9px] text-emerald-300 leading-none">
+                    {isAr ? `الربح (+${payoutPct}%)` : `Profit (+${payoutPct}%)`}
+                  </span>
+                  <span className="font-mono font-extrabold text-sm text-emerald-400 tabular-nums mt-0.5">
+                    +{formatCurrency(binaryAmount * payoutRate, 2)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Big Side-by-Side UP / DOWN Buttons */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleOpenBinary("UP")}
+                  className="py-3 rounded-2xl bg-[#0ecb81] hover:bg-[#0cb874] active:scale-[0.98] text-black font-extrabold text-base shadow-lg transition flex items-center justify-center gap-1.5"
+                >
+                  <ArrowUp className="h-5 w-5 stroke-[2.75]" />
+                  <span>{isAr ? "صعود" : "UP"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenBinary("DOWN")}
+                  className="py-3 rounded-2xl bg-[#f6465d] hover:bg-[#e53a50] active:scale-[0.98] text-white font-extrabold text-base shadow-lg transition flex items-center justify-center gap-1.5"
+                >
+                  <ArrowDown className="h-5 w-5 stroke-[2.75]" />
+                  <span>{isAr ? "هبوط" : "DOWN"}</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* ── OPEN POSITIONS TAB ── */}
       {tab === "open" && (
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 pb-6 space-y-2.5">
+          {/* Binary Open Trades Section */}
+          {binaryOpen.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5" />
+                  {isAr ? `صفقات بيناري مفتوحة (${binaryOpen.length})` : `Open Binary Trades (${binaryOpen.length})`}
+                </span>
+                <span className="text-[10px] text-muted-foreground">
+                  {isAr ? "البيع يتقفل آخر 15ث" : "Sell locks last 15s"}
+                </span>
+              </div>
+
+              {binaryOpen.map((bt) => {
+                const curPrice = getLivePrice(bt.symbol) || getLastPrice(bt.symbol) || bt.entryPrice;
+                const quote = calculateCashOutValue(bt, curPrice, nowMs);
+                const isUp = bt.direction === "UP";
+                const rolloverLabel = bt.durationMs >= 15 * 60_000 ? "+5m" : "+1m";
+                return (
+                  <div
+                    key={bt.id}
+                    className="rounded-2xl bg-[#131722] border border-amber-500/35 p-3 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={cn(
+                            "px-2 py-0.5 rounded-lg text-[11px] font-bold flex items-center gap-0.5 shrink-0",
+                            isUp ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400",
+                          )}
+                        >
+                          {isUp ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
+                          {isUp ? (isAr ? "صعود" : "UP") : isAr ? "هبوط" : "DOWN"}
+                        </span>
+                        <span className="font-mono font-bold text-sm truncate">{bt.symbol}</span>
+                        <span className="font-mono text-xs text-muted-foreground shrink-0">
+                          ${bt.amount}
+                        </span>
+                        {bt.source === "BOT" && (
+                          <span className="px-1.5 py-0.5 rounded bg-primary/20 text-primary text-[9px] font-bold shrink-0">
+                            BOT
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={cn(
+                          "px-2 py-0.5 rounded-lg font-mono text-xs font-extrabold tabular-nums shrink-0",
+                          quote.lockedByTime
+                            ? "bg-red-500/25 text-red-300 border border-red-500/40"
+                            : "bg-amber-500/20 text-amber-300",
+                        )}
+                      >
+                        {formatCountdown(quote.remainingMs)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
+                      <span className="text-muted-foreground">
+                        {formatNumber(bt.entryPrice, 4)} → {formatNumber(curPrice, 4)}
+                      </span>
+                      <span
+                        className={cn(
+                          "font-bold text-xs px-2 py-0.5 rounded-md",
+                          quote.isTie
+                            ? "bg-secondary text-muted-foreground"
+                            : quote.isWinning
+                              ? "bg-emerald-500/20 text-emerald-400"
+                              : "bg-red-500/20 text-red-400",
+                        )}
+                      >
+                        {quote.isTie
+                          ? isAr ? "تعادل" : "TIE"
+                          : quote.isWinning
+                            ? isAr
+                              ? `كسبان +${formatCurrency(bt.amount * bt.payoutRate, 2)}`
+                              : `WIN +${formatCurrency(bt.amount * bt.payoutRate, 2)}`
+                            : isAr
+                              ? `خسران -${formatCurrency(bt.amount, 2)}`
+                              : `LOSS -${formatCurrency(bt.amount, 2)}`}
+                      </span>
+                    </div>
+
+                    {/* Action Buttons: Early Sell (locked last 15s), Rollover, Double Up */}
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleSellEarly(bt)}
+                        disabled={!quote.allowed}
+                        className={cn(
+                          "py-1.5 px-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition active:scale-95",
+                          quote.allowed
+                            ? "bg-amber-500 text-black"
+                            : "bg-secondary text-muted-foreground border border-border opacity-75 cursor-not-allowed",
+                        )}
+                      >
+                        {quote.lockedByTime ? (
+                          <>
+                            <Lock className="h-3 w-3 shrink-0" />
+                            <span>{isAr ? "مقفل 15ث" : "Locked"}</span>
+                          </>
+                        ) : (
+                          <span>
+                            {isAr ? `بيع ${formatCurrency(quote.value, 1)}` : `Sell ${formatCurrency(quote.value, 1)}`}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRollover(bt)}
+                        className="py-1.5 px-2 rounded-xl bg-secondary border border-border text-foreground text-[11px] font-bold flex items-center justify-center gap-1 active:scale-95"
+                      >
+                        <Clock className="h-3 w-3 shrink-0 text-amber-300" />
+                        <span>{isAr ? `تمديد ${rolloverLabel}` : rolloverLabel}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDoubleUp(bt)}
+                        className="py-1.5 px-2 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold flex items-center justify-center gap-1 active:scale-95"
+                      >
+                        <CopyPlus className="h-3 w-3 shrink-0" />
+                        <span>{isAr ? "تعزيز" : "2x"}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Normal Open Positions Section */}
           <div className="flex items-center justify-between rounded-2xl bg-[#131722] border border-border p-3">
             <div>
               <div className="text-[11px] text-muted-foreground">
-                {isAr ? `الصفقات المفتوحة (${positions.length})` : `Open Positions (${positions.length})`}
+                {isAr ? `الصفقات العادية المفتوحة (${positions.length})` : `Normal Open Positions (${positions.length})`}
               </div>
               <div className={cn("font-mono font-extrabold text-lg tabular-nums", pnlClass(totalOpenPnl))}>
                 {totalOpenPnl >= 0 ? "+" : ""}
@@ -438,7 +850,7 @@ export function MobileOption1Shell({
             )}
           </div>
 
-          {positions.length === 0 ? (
+          {positions.length === 0 && binaryOpen.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground text-sm">
               {isAr ? "لا توجد صفقات مفتوحة حالياً" : "No open positions"}
             </div>
@@ -493,14 +905,88 @@ export function MobileOption1Shell({
       {/* ── CLOSED POSITIONS / HISTORY TAB ── */}
       {tab === "closed" && (
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 pb-6 space-y-2.5">
-          <div className="text-sm font-bold px-1">
-            {isAr ? `سجل الصفقات المقفولة (${closedPositions.length})` : `Closed Trades (${closedPositions.length})`}
-          </div>
-          {closedPositions.length === 0 ? (
-            <div className="text-center py-12 text-muted-foreground text-sm">
-              {isAr ? "لا توجد صفقات مقفولة بعد" : "No closed trades yet"}
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="text-sm font-bold">
+              {isAr ? "سجل الصفقات المقفولة" : "Closed Trades"}
             </div>
-          ) : (
+            <div className="flex gap-1 text-[10px] font-bold">
+              {(
+                [
+                  { id: "all", label: isAr ? "الكل" : "All" },
+                  { id: "binary", label: isAr ? `بيناري (${binaryClosed.length})` : `Binary (${binaryClosed.length})` },
+                  { id: "normal", label: isAr ? `عادي (${closedPositions.length})` : `Normal (${closedPositions.length})` },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setClosedFilter(f.id)}
+                  className={cn(
+                    "px-2 py-1 rounded-lg border",
+                    closedFilter === f.id
+                      ? "bg-[#0ecb81] text-black border-[#0ecb81]"
+                      : "bg-secondary text-muted-foreground border-border",
+                  )}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {closedFilter !== "normal" &&
+            binaryClosed.map((c) => {
+              const isUp = c.direction === "UP";
+              const statusLabel =
+                c.status === "WIN"
+                  ? isAr ? "ربح" : "WIN"
+                  : c.status === "LOSS"
+                    ? isAr ? "خسارة" : "LOSS"
+                    : c.status === "TIE"
+                      ? isAr ? "تعادل" : "TIE"
+                      : isAr ? "بيع مبكر" : "SOLD";
+              const statusClass =
+                c.status === "WIN"
+                  ? "bg-emerald-500/20 text-emerald-400"
+                  : c.status === "LOSS"
+                    ? "bg-red-500/20 text-red-400"
+                    : "bg-amber-500/20 text-amber-300";
+              return (
+                <div
+                  key={c.id}
+                  className="rounded-2xl bg-[#131722] border border-amber-500/25 p-3 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={cn(
+                          "px-1.5 py-0.5 rounded-lg text-[10px] font-bold flex items-center gap-0.5 shrink-0",
+                          isUp ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400",
+                        )}
+                      >
+                        {isUp ? "↑" : "↓"} {isAr ? "بيناري" : "BIN"}
+                      </span>
+                      <span className="font-mono font-bold text-sm truncate">{c.symbol}</span>
+                      <span className={cn("px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0", statusClass)}>
+                        {statusLabel}
+                      </span>
+                    </div>
+                    <span className={cn("font-mono font-bold text-base tabular-nums shrink-0", pnlClass(c.profit))}>
+                      {c.profit >= 0 ? "+" : ""}
+                      {formatCurrency(c.profit, 2)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground font-mono tabular-nums">
+                    <span>
+                      ${c.amount} • {formatNumber(c.entryPrice, 4)} → {formatNumber(c.exitPrice, 4)}
+                    </span>
+                    <span>{formatDate(new Date(c.closedAt).toISOString())}</span>
+                  </div>
+                </div>
+              );
+            })}
+
+          {closedFilter !== "binary" &&
             closedPositions.map((c) => {
               const isLong = c.side === "LONG" || (c.side as string) === "BUY";
               return (
@@ -531,7 +1017,14 @@ export function MobileOption1Shell({
                   </div>
                 </div>
               );
-            })
+            })}
+
+          {((closedFilter === "all" && closedPositions.length === 0 && binaryClosed.length === 0) ||
+            (closedFilter === "binary" && binaryClosed.length === 0) ||
+            (closedFilter === "normal" && closedPositions.length === 0)) && (
+            <div className="text-center py-12 text-muted-foreground text-sm">
+              {isAr ? "لا توجد صفقات مقفولة بعد" : "No closed trades yet"}
+            </div>
           )}
         </div>
       )}
@@ -563,45 +1056,108 @@ export function MobileOption1Shell({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <ReportCard
-              label={isAr ? "صافي الربح المحقق" : "Realized P&L"}
-              value={`${stats.realizedPnl >= 0 ? "+" : ""}${formatCurrency(stats.realizedPnl, 2)}`}
-              valueClass={pnlClass(stats.realizedPnl)}
-            />
-            <ReportCard
-              label={isAr ? "نسبة النجاح" : "Win Rate"}
-              value={`${stats.winRate.toFixed(1)}%`}
-              valueClass={stats.winRate >= 50 ? "text-emerald-400" : "text-amber-300"}
-            />
-            <ReportCard
-              label={isAr ? "إجمالي الصفقات" : "Total Trades"}
-              value={`${stats.total}`}
-            />
-            <ReportCard
-              label={isAr ? "مفتوحة حالياً" : "Open Now"}
-              value={`${positions.length}`}
-            />
-            <ReportCard
-              label={isAr ? "صفقات رابحة" : "Winning"}
-              value={`${stats.wins}`}
-              valueClass="text-emerald-400"
-            />
-            <ReportCard
-              label={isAr ? "صفقات خاسرة" : "Losing"}
-              value={`${stats.losses}`}
-              valueClass="text-red-400"
-            />
-            <ReportCard
-              label={isAr ? "أفضل صفقة" : "Best Trade"}
-              value={stats.best > 0 ? `+${formatCurrency(stats.best, 2)}` : "$0.00"}
-              valueClass="text-emerald-400"
-            />
-            <ReportCard
-              label={isAr ? "أسوأ صفقة" : "Worst Trade"}
-              value={stats.worst < 0 ? formatCurrency(stats.worst, 2) : "$0.00"}
-              valueClass="text-red-400"
-            />
+          {/* Binary Payout Setting Card */}
+          <div className="rounded-2xl bg-[#131722] border border-amber-500/35 p-3 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-amber-300">
+                {isAr ? "إعدادات البيناري (نسبة العائد)" : "Binary Payout Setting"}
+              </span>
+              <span className="text-[10px] text-muted-foreground">
+                {isAr ? "البيع يتقفل آخر 15ث" : "Sell locked last 15s"}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                inputMode="numeric"
+                value={payoutInput}
+                onChange={(e) => setPayoutInput(e.target.value)}
+                className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-background border border-border font-mono font-bold text-sm"
+                placeholder="80"
+              />
+              <span className="font-mono font-bold text-sm text-muted-foreground">%</span>
+              <button
+                type="button"
+                onClick={handleSavePayout}
+                className="px-3 py-1.5 rounded-xl bg-amber-500 text-black font-bold text-xs shrink-0 active:scale-95"
+              >
+                {isAr ? "حفظ" : "Save"}
+              </button>
+            </div>
+          </div>
+
+          {/* Binary Stats Section */}
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold text-amber-300 px-1">
+              {isAr ? "تقرير البيناري" : "Binary Report"}
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <ReportCard
+                label={isAr ? "صافي البيناري" : "Binary Net P&L"}
+                value={`${binaryStats.netProfit >= 0 ? "+" : ""}${formatCurrency(binaryStats.netProfit, 2)}`}
+                valueClass={pnlClass(binaryStats.netProfit)}
+              />
+              <ReportCard
+                label={isAr ? "نسبة الفوز (بيناري)" : "Binary Win Rate"}
+                value={`${binaryStats.winRate.toFixed(1)}%`}
+                valueClass={binaryStats.winRate >= 50 ? "text-emerald-400" : "text-amber-300"}
+              />
+              <ReportCard
+                label={isAr ? "ربح / خسارة" : "Wins / Losses"}
+                value={`${binaryStats.wins} / ${binaryStats.losses}`}
+              />
+              <ReportCard
+                label={isAr ? "بيع مبكر / تعادل" : "Early Sell / Tie"}
+                value={`${binaryStats.cashedOut} / ${binaryStats.ties}`}
+              />
+            </div>
+          </div>
+
+          {/* Normal Trading Stats Section */}
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold text-muted-foreground px-1">
+              {isAr ? "تقرير التداول العادي" : "Normal Trading Report"}
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <ReportCard
+                label={isAr ? "صافي الربح المحقق" : "Realized P&L"}
+                value={`${stats.realizedPnl >= 0 ? "+" : ""}${formatCurrency(stats.realizedPnl, 2)}`}
+                valueClass={pnlClass(stats.realizedPnl)}
+              />
+              <ReportCard
+                label={isAr ? "نسبة النجاح" : "Win Rate"}
+                value={`${stats.winRate.toFixed(1)}%`}
+                valueClass={stats.winRate >= 50 ? "text-emerald-400" : "text-amber-300"}
+              />
+              <ReportCard
+                label={isAr ? "إجمالي الصفقات" : "Total Trades"}
+                value={`${stats.total}`}
+              />
+              <ReportCard
+                label={isAr ? "مفتوحة حالياً" : "Open Now"}
+                value={`${totalOpenCount}`}
+              />
+              <ReportCard
+                label={isAr ? "صفقات رابحة" : "Winning"}
+                value={`${stats.wins}`}
+                valueClass="text-emerald-400"
+              />
+              <ReportCard
+                label={isAr ? "صفقات خاسرة" : "Losing"}
+                value={`${stats.losses}`}
+                valueClass="text-red-400"
+              />
+              <ReportCard
+                label={isAr ? "أفضل صفقة" : "Best Trade"}
+                value={stats.best > 0 ? `+${formatCurrency(stats.best, 2)}` : "$0.00"}
+                valueClass="text-emerald-400"
+              />
+              <ReportCard
+                label={isAr ? "أسوأ صفقة" : "Worst Trade"}
+                value={stats.worst < 0 ? formatCurrency(stats.worst, 2) : "$0.00"}
+                valueClass="text-red-400"
+              />
+            </div>
           </div>
         </div>
       )}

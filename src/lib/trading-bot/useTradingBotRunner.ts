@@ -2,8 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Candle, Position } from "../../services/schemas.ts";
 import { FOREX_METAL_MAP, fetchTwelveDataCandles } from "../../services/twelveData.ts";
 import {
+  formatDurationLabel,
+  getBinaryOpenTrades,
+  openBinaryTrade,
+} from "../../services/demo/binaryEngine.ts";
+import {
   type BotInstance,
   type BotLogEntry,
+  defaultBinaryExpiryForLevel,
   evaluateBotSignal,
   loadBotLogs,
   loadBots,
@@ -85,12 +91,20 @@ export function useTradingBotRunner(params: {
   const addBot = useCallback(
     (bot: BotInstance) => {
       updateBots((prev) => [bot, ...prev]);
+      const isBinary = bot.mode === "binary";
+      const expiryLabel = isBinary
+        ? formatDurationLabel(bot.binaryExpiryMs ?? defaultBinaryExpiryForLevel(bot.level))
+        : "";
       pushLog({
         botId: bot.id,
         symbol: bot.symbol,
         action: "INFO",
-        messageAr: `تم تفعيل بوت ${bot.timeframe} بحجم ${bot.lotSize}`,
-        messageEn: `Activated ${bot.timeframe} bot (${bot.lotSize} lot)`,
+        messageAr: isBinary
+          ? `تم تفعيل بوت بيناري (${expiryLabel}) بمبلغ $${bot.binaryAmount ?? 50}`
+          : `تم تفعيل بوت ${bot.timeframe} بحجم ${bot.lotSize}`,
+        messageEn: isBinary
+          ? `Activated Binary bot (${expiryLabel}) stake $${bot.binaryAmount ?? 50}`
+          : `Activated ${bot.timeframe} bot (${bot.lotSize} lot)`,
       });
     },
     [updateBots, pushLog],
@@ -122,6 +136,55 @@ export function useTradingBotRunner(params: {
       const now = Date.now();
       for (const bot of activeBots) {
         try {
+          if (bot.mode === "binary") {
+            const openBinaryForSymbol = getBinaryOpenTrades().filter(
+              (t) => t.symbol === bot.symbol,
+            );
+            if (openBinaryForSymbol.length > 0) continue;
+            if (now - bot.lastSignalAt < bot.cooldownMs) continue;
+
+            const candles = await fetchCandlesForBot(bot.symbol, bot.timeframe);
+            const signal = evaluateBotSignal(bot, candles);
+            if (!signal) continue;
+
+            const lastClose = candles[candles.length - 1]?.close ?? 0;
+            const amount = bot.binaryAmount ?? 50;
+            const durationMs = bot.binaryExpiryMs ?? defaultBinaryExpiryForLevel(bot.level);
+            const direction = signal.side === "BUY" ? "UP" : "DOWN";
+            openBinaryTrade({
+              symbol: bot.symbol,
+              direction,
+              amount,
+              durationMs,
+              entryPrice: lastClose > 0 ? lastClose : undefined,
+              source: "BOT",
+              botId: bot.id,
+            });
+            const expLabel = formatDurationLabel(durationMs);
+
+            updateBots((prev) =>
+              prev.map((b) =>
+                b.id === bot.id
+                  ? {
+                      ...b,
+                      lastSignalAt: now,
+                      lastReasonAr: signal.reasonAr,
+                      lastReasonEn: signal.reasonEn,
+                      tradesCount: b.tradesCount + 1,
+                    }
+                  : b,
+              ),
+            );
+            pushLog({
+              botId: bot.id,
+              symbol: bot.symbol,
+              action: signal.side,
+              messageAr: `[بيناري ${expLabel} • $${amount}] ${direction === "UP" ? "صعود ↑" : "هبوط ↓"} — ${signal.reasonAr}`,
+              messageEn: `[Binary ${expLabel} • $${amount}] ${direction} — ${signal.reasonEn}`,
+            });
+            continue;
+          }
+
           const openForSymbol = positionsRef.current.filter(
             (p) => (p.symbolName ?? "") === bot.symbol,
           );

@@ -12,7 +12,14 @@ import {
   type BotStrategy,
   type BotTimeframe,
   createBotInstance,
+  defaultBinaryExpiryForLevel,
 } from "../lib/trading-bot/engine.ts";
+import {
+  BINARY_EXPIRIES,
+  formatDurationLabel,
+  getBinaryPayoutRate,
+  type TradingMode,
+} from "../services/demo/binaryEngine.ts";
 import { getTwelveDataApiKey, setTwelveDataApiKey } from "../services/twelveData.ts";
 import { toast } from "../services/toast.ts";
 import { cn } from "../lib/utils.ts";
@@ -20,6 +27,7 @@ import { cn } from "../lib/utils.ts";
 export interface TradingBotPanelProps {
   symbols: Array<{ name: string; displayName?: string | null; category?: string }>;
   selectedSymbol: string;
+  tradingMode?: TradingMode;
   bots: BotInstance[];
   logs: BotLogEntry[];
   onAddBot: (bot: BotInstance) => void;
@@ -31,6 +39,7 @@ export interface TradingBotPanelProps {
 export function TradingBotPanel({
   symbols,
   selectedSymbol,
+  tradingMode = "normal",
   bots,
   logs,
   onAddBot,
@@ -43,12 +52,16 @@ export function TradingBotPanel({
 
   const [symbol, setSymbol] = useState(selectedSymbol);
   const [symbolQuery, setSymbolQuery] = useState("");
+  const [botMode, setBotMode] = useState<TradingMode>(tradingMode);
+  const [binaryAmount, setBinaryAmount] = useState(50);
+  const [binaryExpiryMs, setBinaryExpiryMs] = useState(defaultBinaryExpiryForLevel("scalp"));
   const [level, setLevel] = useState<BotLevel>("scalp");
   const [strategy, setStrategy] = useState<BotStrategy>("ema_rsi");
   const [plan, setPlan] = useState<BotPlan>("balanced");
   const [customTf, setCustomTf] = useState<BotTimeframe>(BOT_LEVELS.scalp.defaultTimeframe);
   const [showApiKey, setShowApiKey] = useState(false);
   const [tdKey, setTdKey] = useState(() => getTwelveDataApiKey());
+  const payoutPct = Math.round(getBinaryPayoutRate() * 100);
 
   const filteredSymbols = useMemo(() => {
     const q = symbolQuery.trim().toLowerCase();
@@ -67,6 +80,7 @@ export function TradingBotPanel({
     setLevel(next);
     const tf = BOT_LEVELS[next].defaultTimeframe;
     setCustomTf(tf);
+    setBinaryExpiryMs(defaultBinaryExpiryForLevel(next));
     onJumpToBot(symbol, tf);
   };
 
@@ -77,14 +91,21 @@ export function TradingBotPanel({
       timeframe: customTf,
       strategy,
       plan,
+      mode: botMode,
+      binaryAmount: botMode === "binary" ? binaryAmount : undefined,
+      binaryExpiryMs: botMode === "binary" ? binaryExpiryMs : undefined,
     });
     onAddBot(instance);
     onJumpToBot(instance.symbol, instance.timeframe);
     toast.success(
       isAr ? "تم تشغيل البوت" : "Bot Started",
-      isAr
-        ? `${instance.symbol} • ${BOT_LEVELS[instance.level].labelAr} (${instance.timeframe})`
-        : `${instance.symbol} • ${BOT_LEVELS[instance.level].labelEn} (${instance.timeframe})`,
+      botMode === "binary"
+        ? isAr
+          ? `${instance.symbol} • بيناري ${formatDurationLabel(binaryExpiryMs)} ($${binaryAmount})`
+          : `${instance.symbol} • Binary ${formatDurationLabel(binaryExpiryMs)} ($${binaryAmount})`
+        : isAr
+          ? `${instance.symbol} • ${BOT_LEVELS[instance.level].labelAr} (${instance.timeframe})`
+          : `${instance.symbol} • ${BOT_LEVELS[instance.level].labelEn} (${instance.timeframe})`,
     );
   };
 
@@ -140,6 +161,80 @@ export function TradingBotPanel({
             >
               {isAr ? "حفظ" : "Save"}
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Bot Mode Toggle: Normal vs Binary */}
+      <div className="grid grid-cols-2 gap-1.5 bg-secondary/60 p-1 rounded-xl border border-border text-[11px] font-bold">
+        <button
+          type="button"
+          onClick={() => setBotMode("normal")}
+          className={cn(
+            "py-1.5 rounded-lg transition",
+            botMode === "normal" ? "bg-primary text-primary-foreground" : "text-muted-foreground",
+          )}
+        >
+          {isAr ? "بوت عادي (لوت)" : "Normal Bot (Lot)"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setBotMode("binary")}
+          className={cn(
+            "py-1.5 rounded-lg transition",
+            botMode === "binary" ? "bg-amber-500 text-black" : "text-muted-foreground",
+          )}
+        >
+          {isAr ? `بوت بيناري (${payoutPct}%)` : `Binary Bot (${payoutPct}%)`}
+        </button>
+      </div>
+
+      {/* Binary Stake & Expiry options when Binary mode is selected */}
+      {botMode === "binary" && (
+        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-2.5 space-y-2">
+          <div className="space-y-1">
+            <div className="text-[11px] font-semibold text-amber-200">
+              {isAr ? "مبلغ الصفقة الواحدة ($)" : "Stake per trade ($)"}
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {[10, 25, 50, 100, 250].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => setBinaryAmount(amt)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border",
+                    binaryAmount === amt
+                      ? "bg-amber-400 text-black border-amber-400"
+                      : "bg-background border-border text-muted-foreground",
+                  )}
+                >
+                  ${amt}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-1">
+            <div className="text-[11px] font-semibold text-amber-200">
+              {isAr ? "مدة انتهاء صفقة البوت" : "Bot trade expiry duration"}
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {BINARY_EXPIRIES.map((exp) => (
+                <button
+                  key={exp.ms}
+                  type="button"
+                  onClick={() => setBinaryExpiryMs(exp.ms)}
+                  className={cn(
+                    "px-2 py-0.5 rounded-lg font-mono text-[10px] font-bold border",
+                    binaryExpiryMs === exp.ms
+                      ? "bg-amber-400 text-black border-amber-400"
+                      : "bg-background border-border text-muted-foreground",
+                  )}
+                >
+                  {exp.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}
@@ -338,12 +433,20 @@ export function TradingBotPanel({
                     <span className="px-1.5 py-0.5 rounded bg-secondary font-mono text-[10px]">
                       {b.timeframe}
                     </span>
+                    {b.mode === "binary" && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-[10px]">
+                        {isAr ? "بيناري" : "BIN"} {formatDurationLabel(b.binaryExpiryMs ?? 60_000)}
+                      </span>
+                    )}
                     <span className="text-[10px]">
                       {lv.emoji} {pl.badge}
                     </span>
                   </div>
                   <div className="text-[10px] text-muted-foreground truncate">
-                    {isAr ? st.labelAr : st.labelEn} • {b.lotSize} {isAr ? "لوت" : "lot"}
+                    {isAr ? st.labelAr : st.labelEn} •{" "}
+                    {b.mode === "binary"
+                      ? `$${b.binaryAmount ?? 50}`
+                      : `${b.lotSize} ${isAr ? "لوت" : "lot"}`}
                   </div>
                   {(b.lastReasonAr || b.lastReasonEn) && (
                     <div className="text-[10px] text-primary/90 truncate mt-0.5">

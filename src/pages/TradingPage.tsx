@@ -9,6 +9,18 @@ import { safeStorage } from "../lib/safe-storage.ts";
 import type { PlaceOrderInput } from "../services/schemas.ts";
 import { updateChartPreferences } from "../hooks/useChartPreferences.ts";
 import { useCloseAllPositions, useClosePosition } from "../services/queries.ts";
+import { getLastPrice } from "../services/demo/engine.ts";
+import {
+  getBinaryClosedTrades,
+  getBinaryOpenTrades,
+  getTradingMode,
+  setTradingMode,
+  settleExpiredBinaryTrades,
+  subscribeBinary,
+  type BinaryClosedTrade,
+  type BinaryTrade,
+  type TradingMode,
+} from "../services/demo/binaryEngine.ts";
 import { toast } from "../services/toast.ts";
 import { useTradingStore } from "../services/store.tsx";
 import { useTerminal } from "../terminal/use-terminal.ts";
@@ -209,6 +221,62 @@ export function TradingPage() {
     [activeIndicators, toggleIndicator],
   );
   const ticks = useTradingStore((s) => s.ticks);
+  const ticksRef = useRef(ticks);
+  ticksRef.current = ticks;
+
+  const getLivePrice = useCallback((symbol: string): number => {
+    const tk = ticksRef.current[symbol];
+    if (tk && tk.bid > 0 && tk.ask > 0) return (tk.bid + tk.ask) / 2;
+    return getLastPrice(symbol);
+  }, []);
+
+  const [tradingMode, setTradingModeState] = useState<TradingMode>(() => getTradingMode());
+  const [binaryOpen, setBinaryOpen] = useState<BinaryTrade[]>(() => getBinaryOpenTrades());
+  const [binaryClosed, setBinaryClosed] = useState<BinaryClosedTrade[]>(() =>
+    getBinaryClosedTrades(),
+  );
+
+  const syncBinary = useCallback(() => {
+    setTradingModeState(getTradingMode());
+    setBinaryOpen(getBinaryOpenTrades());
+    setBinaryClosed(getBinaryClosedTrades());
+    onOrderSuccess();
+  }, [onOrderSuccess]);
+
+  useEffect(() => {
+    return subscribeBinary(() => {
+      setTradingModeState(getTradingMode());
+      setBinaryOpen(getBinaryOpenTrades());
+      setBinaryClosed(getBinaryClosedTrades());
+    });
+  }, []);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      const settled = settleExpiredBinaryTrades(getLivePrice);
+      if (settled.length > 0) {
+        onOrderSuccess();
+        for (const c of settled) {
+          if (c.status === "WIN") {
+            toast.success(
+              "ربح صفقة بيناري 🎉",
+              `${c.symbol} • +$${c.profit.toFixed(2)}`,
+            );
+          } else if (c.status === "TIE") {
+            toast.warning("تعادل — تم رد المبلغ", `${c.symbol} • $${c.amount}`);
+          } else {
+            toast.error("خسارة صفقة بيناري", `${c.symbol} • -$${c.amount.toFixed(2)}`);
+          }
+        }
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [getLivePrice, onOrderSuccess]);
+
+  const handleTradingModeChange = useCallback((mode: TradingMode) => {
+    setTradingMode(mode);
+    setTradingModeState(mode);
+  }, []);
 
   const tickDecimals = symbolInfo?.tickSize
     ? String(symbolInfo.tickSize).split(".")[1]?.length || 2
@@ -269,6 +337,12 @@ export function TradingPage() {
         closingPositionId={closingPositionId}
         closingAll={closeAllPositions.isPending}
         activeBotsCount={bots.filter((b) => b.enabled).length}
+        tradingMode={tradingMode}
+        onTradingModeChange={handleTradingModeChange}
+        binaryOpen={binaryOpen}
+        binaryClosed={binaryClosed}
+        getLivePrice={getLivePrice}
+        onBinaryChange={syncBinary}
         showTools={showMobileTools}
         onToggleTools={() => setShowMobileTools((v) => !v)}
         onPlaceOrder={(side, quantity) => {
@@ -334,6 +408,7 @@ export function TradingPage() {
           <TradingBotPanel
             symbols={symbols}
             selectedSymbol={selectedSymbol}
+            tradingMode={tradingMode}
             bots={bots}
             logs={botLogs}
             onAddBot={addBot}

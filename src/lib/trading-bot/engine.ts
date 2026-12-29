@@ -161,6 +161,9 @@ export interface BotInstance {
   timeframe: BotTimeframe;
   strategy: BotStrategy;
   plan: BotPlan;
+  mode?: "normal" | "binary";
+  binaryAmount?: number;
+  binaryExpiryMs?: number;
   lotSize: number;
   tpPct: number;
   slPct: number;
@@ -187,6 +190,12 @@ export interface BotLogEntry {
 const BOTS_STORAGE_KEY = "opencharts_trading_bots_v1";
 const LOGS_STORAGE_KEY = "opencharts_trading_bot_logs_v1";
 
+export function defaultBinaryExpiryForLevel(level: BotLevel): number {
+  if (level === "scalp") return 60_000; // 1m
+  if (level === "intraday") return 15 * 60_000; // 15m
+  return 4 * 60 * 60_000; // 4h
+}
+
 export function createBotInstance(params: {
   symbol: string;
   level: BotLevel;
@@ -194,9 +203,13 @@ export function createBotInstance(params: {
   strategy: BotStrategy;
   plan: BotPlan;
   lotSize?: number;
+  mode?: "normal" | "binary";
+  binaryAmount?: number;
+  binaryExpiryMs?: number;
 }): BotInstance {
   const lv = BOT_LEVELS[params.level];
   const pl = BOT_PLANS[params.plan];
+  const mode = params.mode ?? "normal";
   return {
     id: `bot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     symbol: params.symbol,
@@ -204,6 +217,14 @@ export function createBotInstance(params: {
     timeframe: params.timeframe ?? lv.defaultTimeframe,
     strategy: params.strategy,
     plan: params.plan,
+    mode,
+    binaryAmount: mode === "binary" ? (params.binaryAmount && params.binaryAmount > 0 ? params.binaryAmount : 50) : undefined,
+    binaryExpiryMs:
+      mode === "binary"
+        ? (params.binaryExpiryMs && params.binaryExpiryMs >= 60_000
+            ? params.binaryExpiryMs
+            : defaultBinaryExpiryForLevel(params.level))
+        : undefined,
     lotSize: params.lotSize && params.lotSize > 0 ? params.lotSize : pl.lotSize,
     tpPct: Number((lv.baseTpPct * pl.tpMultiplier).toFixed(2)),
     slPct: Number((lv.baseSlPct * pl.slMultiplier).toFixed(2)),
