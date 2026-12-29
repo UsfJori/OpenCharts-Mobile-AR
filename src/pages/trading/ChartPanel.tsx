@@ -1471,6 +1471,7 @@ export function ChartPanel({
         textColor: colors.text,
         fontFamily: "'JetBrains Mono', 'SF Mono', 'Fira Code', 'Cascadia Code', monospace",
         fontSize: 11,
+        attributionLogo: false,
       },
       grid: {
         vertLines: { color: colors.grid, style: LineStyle.Dotted },
