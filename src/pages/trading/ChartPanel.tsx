@@ -227,6 +227,15 @@ export interface ChartPanelProps {
   stayInDrawingMode?: boolean;
   positions: Position[];
   orders: Order[];
+  /** Open fixed-time binary trades rendered as entry price lines with live countdowns. */
+  binaryTrades?: Array<{
+    id: string;
+    symbol: string;
+    direction: "UP" | "DOWN";
+    amount: number;
+    entryPrice: number;
+    expiresAt: number;
+  }>;
   tick?: { bid: number; ask: number; timestamp: number };
   liveCandle?: {
     open: number;
@@ -1099,6 +1108,7 @@ export function ChartPanel({
   stayInDrawingMode = false,
   positions,
   orders,
+  binaryTrades = [],
   tick,
   liveCandle,
   pipDigits,
@@ -1723,6 +1733,63 @@ export function ChartPanel({
     });
   }, [selectedSymbol, colors.watermark, chartPrefs.showWatermark, chartEpoch]);
 
+  // ── Live binary trade entry price lines with countdown titles ──
+  useEffect(() => {
+    const series = candleSeriesRef.current;
+    if (!series) return;
+    const active = binaryTrades.filter(
+      (t) => t.symbol === selectedSymbol && Number.isFinite(t.entryPrice) && t.entryPrice > 0,
+    );
+    if (active.length === 0) return;
+
+    const formatTimer = (expiresAt: number) => {
+      const sec = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      if (h > 0) {
+        return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+      }
+      return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    };
+
+    const makeTitle = (t: (typeof active)[number]) =>
+      `${t.direction === "UP" ? "↑" : "↓"} $${t.amount} • ${formatTimer(t.expiresAt)}`;
+
+    const entries = active.map((t) => ({
+      trade: t,
+      line: series.createPriceLine({
+        price: t.entryPrice,
+        color: t.direction === "UP" ? "#0ecb81" : "#f6465d",
+        lineWidth: 2,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: makeTitle(t),
+      }),
+    }));
+
+    const id = setInterval(() => {
+      for (const item of entries) {
+        try {
+          item.line.applyOptions({ title: makeTitle(item.trade) });
+        } catch {
+          // chart may have recreated mid-tick
+        }
+      }
+    }, 1000);
+
+    return () => {
+      clearInterval(id);
+      for (const item of entries) {
+        try {
+          series.removePriceLine(item.line);
+        } catch {
+          // ignore if series was already destroyed
+        }
+      }
+    };
+  }, [binaryTrades, selectedSymbol, chartEpoch]);
+
   // ── Live appearance settings (no chart recreation) ──
   useEffect(() => {
     // `colors` already carries the user's overrides (mergeChartColors).
@@ -2063,20 +2130,22 @@ export function ChartPanel({
         onReorder={handleReorderDrawing}
       />
 
-      {/* News overlay (popup, config dialog, button) */}
+      {/* News overlay (popup, config dialog, button) — hidden on mobile to keep chart clean */}
       {/* No economic-calendar data source exists for Hyperliquid markets. */}
       {!isHyperliquidMode() && (
-        <NewsOverlay
-          newsConfig={newsConfig}
-          setNewsConfig={setNewsConfig}
-          showNewsConfigDialog={showNewsConfigDialog}
-          setShowNewsConfigDialog={setShowNewsConfigDialog}
-          newsPopup={newsPopup}
-          setNewsPopup={setNewsPopup}
-          isDark={isDark}
-          pipDigits={pipDigits}
-          containerRef={containerRef}
-        />
+        <div className="hidden md:block">
+          <NewsOverlay
+            newsConfig={newsConfig}
+            setNewsConfig={setNewsConfig}
+            showNewsConfigDialog={showNewsConfigDialog}
+            setShowNewsConfigDialog={setShowNewsConfigDialog}
+            newsPopup={newsPopup}
+            setNewsPopup={setNewsPopup}
+            isDark={isDark}
+            pipDigits={pipDigits}
+            containerRef={containerRef}
+          />
+        </div>
       )}
 
       {/* Chart-wide right-click menu (TradingView-style) */}

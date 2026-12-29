@@ -302,6 +302,7 @@ export function TradingPage() {
       stayInDrawingMode={chartPrefs.stayInDrawingMode}
       positions={chartPositions}
       orders={chartOrders}
+      binaryTrades={binaryOpen}
       tick={replayCandles ? undefined : tick}
       liveCandle={replayCandles ? undefined : liveCandle}
       pipDigits={pipDigits}
@@ -334,6 +335,7 @@ export function TradingPage() {
         positions={positions || []}
         onClosePosition={handleMobileClosePosition}
         onCloseAllPositions={handleMobileCloseAll}
+        onModifyPosition={handleChartModifyPosition}
         closingPositionId={closingPositionId}
         closingAll={closeAllPositions.isPending}
         activeBotsCount={bots.filter((b) => b.enabled).length}

@@ -14,6 +14,7 @@ import {
   KeyRound,
   Lock,
   Minus,
+  Pencil,
   Plus,
   Search,
   SlidersHorizontal,
@@ -80,6 +81,10 @@ export interface MobileOption1ShellProps {
   onPlaceOrder: (side: "BUY" | "SELL", quantity: number) => void;
   onClosePosition: (positionId: string) => void;
   onCloseAllPositions: () => void;
+  onModifyPosition?: (
+    positionId: string,
+    mods: { stopLoss?: number | null; takeProfit?: number | null },
+  ) => void;
   closingPositionId: string | null;
   closingAll: boolean;
   onToggleTools?: () => void;
@@ -123,6 +128,7 @@ export function MobileOption1Shell({
   onPlaceOrder,
   onClosePosition,
   onCloseAllPositions,
+  onModifyPosition,
   closingPositionId,
   closingAll,
   onToggleTools,
@@ -149,6 +155,9 @@ export function MobileOption1Shell({
     String(Math.round(getBinaryPayoutRate() * 100)),
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [editingPos, setEditingPos] = useState<Position | null>(null);
+  const [slInput, setSlInput] = useState("");
+  const [tpInput, setTpInput] = useState("");
   const [showSymbolModal, setShowSymbolModal] = useState(false);
   const [symbolQuery, setSymbolQuery] = useState("");
   const [symbolCat, setSymbolCat] = useState<string>("ALL");
@@ -368,6 +377,41 @@ export function MobileOption1Shell({
     toast.success(isAr ? "تم تحديث نسبة العائد" : "Payout Updated", `${pct}%`);
   };
 
+  const activeSymbolBinary = useMemo(
+    () => binaryOpen.filter((t) => t.symbol === selectedSymbol),
+    [binaryOpen, selectedSymbol],
+  );
+
+  const openEditSlTp = (pos: Position) => {
+    setEditingPos(pos);
+    setSlInput(pos.stopLoss != null && Number.isFinite(pos.stopLoss) ? String(pos.stopLoss) : "");
+    setTpInput(pos.takeProfit != null && Number.isFinite(pos.takeProfit) ? String(pos.takeProfit) : "");
+  };
+
+  const handleSaveSlTp = () => {
+    if (!editingPos || !onModifyPosition) return;
+    const rawSl = slInput.trim();
+    const rawTp = tpInput.trim();
+    const stopLoss = rawSl === "" ? null : parseFloat(rawSl);
+    const takeProfit = rawTp === "" ? null : parseFloat(rawTp);
+
+    if (stopLoss !== null && (!Number.isFinite(stopLoss) || stopLoss <= 0)) {
+      toast.warning(isAr ? "وقف خسارة غير صالح" : "Invalid Stop Loss", isAr ? "أدخل سعراً صحيحاً" : "Enter a valid price");
+      return;
+    }
+    if (takeProfit !== null && (!Number.isFinite(takeProfit) || takeProfit <= 0)) {
+      toast.warning(isAr ? "جني ربح غير صالح" : "Invalid Take Profit", isAr ? "أدخل سعراً صحيحاً" : "Enter a valid price");
+      return;
+    }
+
+    onModifyPosition(editingPos.id, { stopLoss, takeProfit });
+    toast.success(
+      isAr ? "تم تحديث الصفقة" : "Position Updated",
+      `${editingPos.symbolName} • SL: ${stopLoss ?? "—"} | TP: ${takeProfit ?? "—"}`,
+    );
+    setEditingPos(null);
+  };
+
   const handleConfirmTopUp = () => {
     const val = parseFloat(topUpAmount);
     if (!Number.isFinite(val) || (topUpMode === "add" ? val <= 0 : val < 0)) {
@@ -546,6 +590,83 @@ export function MobileOption1Shell({
                 {isAr ? "إضافة" : "Add"}
               </span>
             </button>
+          )}
+
+          {/* Compact live binary trade tracker strip for active symbol */}
+          {activeSymbolBinary.length > 0 && (
+            <div className="shrink-0 flex flex-col gap-1 px-2.5 py-1.5 bg-[#0f131b] border-b border-amber-500/35">
+              {activeSymbolBinary.slice(0, 2).map((bt) => {
+                const curPrice = getLivePrice(bt.symbol) || getLastPrice(bt.symbol) || bt.entryPrice;
+                const quote = calculateCashOutValue(bt, curPrice, nowMs);
+                const isUp = bt.direction === "UP";
+                return (
+                  <div
+                    key={bt.id}
+                    className="flex items-center justify-between gap-2 text-[11px]"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={cn(
+                          "px-1.5 py-0.5 rounded font-bold flex items-center gap-0.5 shrink-0",
+                          isUp ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400",
+                        )}
+                      >
+                        {isUp ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
+                        ${bt.amount}
+                      </span>
+                      <span
+                        className={cn(
+                          "font-mono font-extrabold tabular-nums shrink-0",
+                          quote.lockedByTime ? "text-red-300" : "text-amber-300",
+                        )}
+                      >
+                        {formatCountdown(quote.remainingMs)}
+                      </span>
+                      <span
+                        className={cn(
+                          "font-bold truncate",
+                          quote.isTie
+                            ? "text-muted-foreground"
+                            : quote.isWinning
+                              ? "text-emerald-400"
+                              : "text-red-400",
+                        )}
+                      >
+                        {quote.isTie
+                          ? isAr ? "تعادل" : "TIE"
+                          : quote.isWinning
+                            ? isAr
+                              ? `كسبان +$${(bt.amount * bt.payoutRate).toFixed(0)}`
+                              : `+$${(bt.amount * bt.payoutRate).toFixed(0)}`
+                            : isAr
+                              ? `خسران -$${bt.amount.toFixed(0)}`
+                              : `-$${bt.amount.toFixed(0)}`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSellEarly(bt)}
+                      disabled={!quote.allowed}
+                      className={cn(
+                        "px-2.5 py-1 rounded-lg font-bold text-[10px] shrink-0 flex items-center gap-1 active:scale-95",
+                        quote.allowed
+                          ? "bg-amber-500 text-black"
+                          : "bg-secondary text-muted-foreground border border-border opacity-75",
+                      )}
+                    >
+                      {quote.lockedByTime ? (
+                        <>
+                          <Lock className="h-2.5 w-2.5" />
+                          <span>{isAr ? "مقفل 15ث" : "15s"}</span>
+                        </>
+                      ) : (
+                        <span>{isAr ? `بيع $${quote.value.toFixed(0)}` : `Sell $${quote.value.toFixed(0)}`}</span>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           )}
 
           {/* Chart fills remaining vertical space */}
@@ -880,15 +1001,38 @@ export function MobileOption1Shell({
                       {formatCurrency(pos.unrealizedPnl, 2)}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span className="font-mono tabular-nums">
                       {isAr ? "الدخول:" : "Entry:"} {formatNumber(pos.entryPrice, 4)}
                     </span>
+                    <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                      <span className={cn("px-1.5 py-0.5 rounded", pos.stopLoss ? "bg-red-500/20 text-red-300" : "bg-secondary text-muted-foreground")}>
+                        SL: {pos.stopLoss ? formatNumber(pos.stopLoss, 2) : "—"}
+                      </span>
+                      <span className={cn("px-1.5 py-0.5 rounded", pos.takeProfit ? "bg-emerald-500/20 text-emerald-300" : "bg-secondary text-muted-foreground")}>
+                        TP: {pos.takeProfit ? formatNumber(pos.takeProfit, 2) : "—"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {onModifyPosition && (
+                      <button
+                        type="button"
+                        onClick={() => openEditSlTp(pos)}
+                        className="py-1.5 px-3 rounded-xl bg-secondary border border-border text-foreground font-bold text-xs flex items-center justify-center gap-1 active:scale-95"
+                      >
+                        <Pencil className="h-3 w-3 text-primary" />
+                        <span>{isAr ? "تعديل SL / TP" : "Edit SL / TP"}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onClosePosition(pos.id)}
                       disabled={closingPositionId === pos.id || closingAll}
-                      className="px-3.5 py-1.5 rounded-xl bg-red-600/25 border border-red-500/45 text-red-300 font-bold text-xs active:scale-95 disabled:opacity-50"
+                      className={cn(
+                        "py-1.5 px-3 rounded-xl bg-red-600/25 border border-red-500/45 text-red-300 font-bold text-xs active:scale-95 disabled:opacity-50",
+                        !onModifyPosition && "col-span-2",
+                      )}
                     >
                       {closingPositionId === pos.id
                         ? isAr ? "جاري الإغلاق…" : "Closing…"
@@ -1384,6 +1528,104 @@ export function MobileOption1Shell({
               {topUpMode === "add"
                 ? isAr ? "شحن الرصيد الآن" : "Add Funds Now"
                 : isAr ? "تعيين الرصيد الجديد" : "Set Balance"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Edit Stop Loss / Take Profit Modal (Normal Positions) ── */}
+      {editingPos && (
+        <div
+          className="fixed inset-0 z-[100] bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setEditingPos(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-[#131722] border border-border p-5 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base flex items-center gap-2">
+                <Pencil className="h-4 w-4 text-primary" />
+                {isAr ? `تعديل الصفقة • ${editingPos.symbolName}` : `Edit ${editingPos.symbolName}`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingPos(null)}
+                className="p-1 rounded-lg bg-secondary"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between text-xs text-muted-foreground rounded-xl bg-secondary/60 px-3 py-2 font-mono tabular-nums">
+              <span>{isAr ? "الدخول:" : "Entry:"} {formatNumber(editingPos.entryPrice, 4)}</span>
+              <span>
+                {isAr ? "الحالي:" : "Current:"}{" "}
+                {formatNumber(
+                  getLivePrice(editingPos.symbolName ?? "") || editingPos.currentPrice || editingPos.entryPrice,
+                  4,
+                )}
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label className="text-red-300 font-bold">
+                    {isAr ? "وقف الخسارة (Stop Loss)" : "Stop Loss (SL)"}
+                  </label>
+                  {slInput && (
+                    <button
+                      type="button"
+                      onClick={() => setSlInput("")}
+                      className="text-[10px] text-muted-foreground underline"
+                    >
+                      {isAr ? "مسح" : "Clear"}
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  value={slInput}
+                  onChange={(e) => setSlInput(e.target.value)}
+                  placeholder={isAr ? "بدون وقف خسارة" : "None"}
+                  className="w-full px-3 py-2.5 rounded-xl bg-background border border-red-500/40 font-mono font-bold text-base text-center tabular-nums"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label className="text-emerald-300 font-bold">
+                    {isAr ? "جني الربح (Take Profit)" : "Take Profit (TP)"}
+                  </label>
+                  {tpInput && (
+                    <button
+                      type="button"
+                      onClick={() => setTpInput("")}
+                      className="text-[10px] text-muted-foreground underline"
+                    >
+                      {isAr ? "مسح" : "Clear"}
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  value={tpInput}
+                  onChange={(e) => setTpInput(e.target.value)}
+                  placeholder={isAr ? "بدون جني ربح" : "None"}
+                  className="w-full px-3 py-2.5 rounded-xl bg-background border border-emerald-500/40 font-mono font-bold text-base text-center tabular-nums"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleSaveSlTp}
+              className="w-full py-3 rounded-2xl bg-[#0ecb81] text-black font-extrabold text-sm active:scale-[0.98] transition"
+            >
+              {isAr ? "حفظ SL / TP" : "Save SL / TP"}
             </button>
           </div>
         </div>
