@@ -227,6 +227,8 @@ export interface ChartPanelProps {
   stayInDrawingMode?: boolean;
   /** Toggle visibility of the left drawing tool rail (hidden by default on mobile for a clean chart). */
   showDrawingRail?: boolean;
+  /** Hide Bid/Ask double lines, volume bars, and watermark for a clean ExpertOption-style binary chart. */
+  cleanMobile?: boolean;
   positions: Position[];
   orders: Order[];
   /** Open fixed-time binary trades rendered as entry price lines with live countdowns. */
@@ -570,12 +572,12 @@ function applyBidAskLines(
   // Mid line only when both bid+ask are hidden — otherwise it overlaps them.
   upsertPriceLine(ctx.midLine, series, !prefs.showBidLine && !prefs.showAskLine, {
     price: (tick.bid + tick.ask) / 2,
-    color: "#7aa2ff99",
+    color: "#3b82f6",
     lineWidth: 1,
-    lineStyle: LineStyle.Dashed,
+    lineStyle: LineStyle.Solid,
     axisLabelVisible: true,
     title: "",
-    axisLabelColor: "#3b5ab5",
+    axisLabelColor: "#2563eb",
     axisLabelTextColor: "#ffffff",
   });
 }
@@ -1109,6 +1111,7 @@ export function ChartPanel({
   magnetMode = "none",
   stayInDrawingMode = false,
   showDrawingRail = true,
+  cleanMobile = false,
   positions,
   orders,
   binaryTrades = [],
@@ -1726,7 +1729,7 @@ export function ChartPanel({
   useEffect(() => {
     chartRef.current?.applyOptions({
       watermark: {
-        visible: chartPrefs.showWatermark,
+        visible: chartPrefs.showWatermark && !cleanMobile,
         text: selectedSymbol,
         fontSize: 56,
         color: colors.watermark,
@@ -1734,9 +1737,18 @@ export function ChartPanel({
         vertAlign: "center",
       },
     });
-  }, [selectedSymbol, colors.watermark, chartPrefs.showWatermark, chartEpoch]);
+  }, [selectedSymbol, colors.watermark, chartPrefs.showWatermark, cleanMobile, chartEpoch]);
 
-  // ── Live binary trade entry price lines with countdown titles ──
+  // Hide volume histogram (and its stray red "0" axis badge) in cleanMobile mode
+  useEffect(() => {
+    volumeSeriesRef.current?.applyOptions({
+      visible: !cleanMobile,
+      lastValueVisible: !cleanMobile,
+      priceLineVisible: false,
+    });
+  }, [cleanMobile, chartEpoch]);
+
+  // ── Clean binary trade entry price lines (single thin line, concise label) ──
   useEffect(() => {
     const series = candleSeriesRef.current;
     if (!series) return;
@@ -1745,47 +1757,21 @@ export function ChartPanel({
     );
     if (active.length === 0) return;
 
-    const formatTimer = (expiresAt: number) => {
-      const sec = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
-      const h = Math.floor(sec / 3600);
-      const m = Math.floor((sec % 3600) / 60);
-      const s = sec % 60;
-      if (h > 0) {
-        return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-      }
-      return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-    };
-
-    const makeTitle = (t: (typeof active)[number]) =>
-      `${t.direction === "UP" ? "↑" : "↓"} $${t.amount} • ${formatTimer(t.expiresAt)}`;
-
-    const entries = active.map((t) => ({
-      trade: t,
-      line: series.createPriceLine({
+    const lines = active.map((t) =>
+      series.createPriceLine({
         price: t.entryPrice,
         color: t.direction === "UP" ? "#0ecb81" : "#f6465d",
-        lineWidth: 2,
+        lineWidth: 1,
         lineStyle: LineStyle.Dashed,
         axisLabelVisible: true,
-        title: makeTitle(t),
+        title: `${t.direction === "UP" ? "↑" : "↓"} $${t.amount}`,
       }),
-    }));
-
-    const id = setInterval(() => {
-      for (const item of entries) {
-        try {
-          item.line.applyOptions({ title: makeTitle(item.trade) });
-        } catch {
-          // chart may have recreated mid-tick
-        }
-      }
-    }, 500);
+    );
 
     return () => {
-      clearInterval(id);
-      for (const item of entries) {
+      for (const line of lines) {
         try {
-          series.removePriceLine(item.line);
+          series.removePriceLine(line);
         } catch {
           // ignore if series was already destroyed
         }
@@ -2014,10 +2000,13 @@ export function ChartPanel({
     if (!series) return;
     applyBidAskLines(
       tick,
-      { showBidLine: chartPrefs.showBidLine, showAskLine: chartPrefs.showAskLine },
+      {
+        showBidLine: !cleanMobile && chartPrefs.showBidLine,
+        showAskLine: !cleanMobile && chartPrefs.showAskLine,
+      },
       makeRtCtx(series),
     );
-  }, [tick, chartPrefs.showBidLine, chartPrefs.showAskLine, makeRtCtx]);
+  }, [tick, chartPrefs.showBidLine, chartPrefs.showAskLine, cleanMobile, makeRtCtx]);
 
   // ── Position/order overlays ────────────────────────────────
   useEffect(() => {

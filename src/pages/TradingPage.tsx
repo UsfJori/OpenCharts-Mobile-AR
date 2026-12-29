@@ -301,6 +301,7 @@ export function TradingPage() {
       magnetMode={chartPrefs.magnetMode}
       stayInDrawingMode={chartPrefs.stayInDrawingMode}
       showDrawingRail={showMobileTools}
+      cleanMobile={tradingMode === "binary"}
       positions={chartPositions}
       orders={chartOrders}
       binaryTrades={binaryOpen}

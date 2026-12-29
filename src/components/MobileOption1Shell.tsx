@@ -699,34 +699,6 @@ export function MobileOption1Shell({
           {/* Chart fills remaining vertical space */}
           <div className="flex-1 min-h-0 relative flex flex-col overflow-hidden">
             {chartNode}
-
-            {/* ExpertOption-style vertical expiry line & countdown marker when a binary trade is active */}
-            {activeSymbolBinary.length > 0 && (() => {
-              const lead = activeSymbolBinary[0]!;
-              const remMs = Math.max(0, lead.expiresAt - nowMs);
-              const isUp = lead.direction === "UP";
-              return (
-                <div
-                  className="pointer-events-none absolute top-0 bottom-6 end-[108px] z-20 flex flex-col items-center"
-                  aria-hidden="true"
-                >
-                  <span
-                    className={cn(
-                      "mt-1.5 px-1.5 py-0.5 rounded-md font-mono text-[10px] font-extrabold tabular-nums shadow",
-                      isUp ? "bg-[#0ecb81] text-black" : "bg-[#f6465d] text-white",
-                    )}
-                  >
-                    {formatCountdown(remMs)}
-                  </span>
-                  <div
-                    className={cn(
-                      "flex-1 w-[1.5px] opacity-80 border-s border-dashed",
-                      isUp ? "border-[#0ecb81]" : "border-[#f6465d]",
-                    )}
-                  />
-                </div>
-              );
-            })()}
           </div>
 
           {/* Compact IQ Option / ExpertOption-style Order Controls */}
