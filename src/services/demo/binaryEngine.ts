@@ -30,11 +30,13 @@ export interface BinaryTrade {
   symbol: string;
   direction: BinaryDirection;
   amount: number;
+  baseAmount?: number; // original entry amount added on each rollover
   payoutRate: number; // e.g. 0.8 = 80%
   entryPrice: number;
   openedAt: number; // ms
   expiresAt: number; // ms
   durationMs: number;
+  baseDurationMs?: number; // original duration added on each rollover
   source: "MANUAL" | "BOT";
   botId?: string;
   rolledOverCount: number;
@@ -212,11 +214,13 @@ export function openBinaryTrade(params: {
     symbol: params.symbol,
     direction: params.direction,
     amount,
+    baseAmount: amount,
     payoutRate: params.payoutRate ?? state.payoutRate,
     entryPrice: price,
     openedAt: now,
     expiresAt: now + durationMs,
     durationMs,
+    baseDurationMs: durationMs,
     source: params.source ?? "MANUAL",
     botId: params.botId,
     rolledOverCount: 0,
@@ -303,7 +307,7 @@ export function sellBinaryTradeEarly(
   return closed;
 }
 
-export function rolloverBinaryTrade(tradeId: string, extraMs = 60_000): BinaryTrade {
+export function rolloverBinaryTrade(tradeId: string, extraMs?: number): BinaryTrade {
   const idx = state.open.findIndex((t) => t.id === tradeId);
   if (idx === -1) {
     throw new Error("Trade not found");
@@ -312,10 +316,24 @@ export function rolloverBinaryTrade(tradeId: string, extraMs = 60_000): BinaryTr
   if (Date.now() >= trade.expiresAt) {
     throw new Error("Trade already expired");
   }
+  const addAmount = money(trade.baseAmount ?? trade.amount);
+  const addDurationMs =
+    extraMs && extraMs > 0 ? extraMs : (trade.baseDurationMs ?? trade.durationMs);
+
+  const acct = getAccount();
+  if (acct.balance < addAmount) {
+    throw new Error(`Insufficient balance (need $${addAmount.toFixed(2)})`);
+  }
+
+  setBalance(money(acct.balance - addAmount));
+
   const updated: BinaryTrade = {
     ...trade,
-    expiresAt: trade.expiresAt + extraMs,
-    durationMs: trade.durationMs + extraMs,
+    baseAmount: addAmount,
+    baseDurationMs: trade.baseDurationMs ?? trade.durationMs,
+    amount: money(trade.amount + addAmount),
+    expiresAt: trade.expiresAt + addDurationMs,
+    durationMs: trade.durationMs + addDurationMs,
     rolledOverCount: trade.rolledOverCount + 1,
   };
   state.open = state.open.map((t) => (t.id === tradeId ? updated : t));

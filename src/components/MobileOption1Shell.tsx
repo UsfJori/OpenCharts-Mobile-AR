@@ -351,16 +351,26 @@ export function MobileOption1Shell({
   };
 
   const handleRollover = (trade: BinaryTrade) => {
-    const extraMs = trade.durationMs >= 15 * 60_000 ? 5 * 60_000 : 60_000;
+    const addAmt = trade.baseAmount ?? trade.amount;
+    const addMs = trade.baseDurationMs ?? trade.durationMs;
     try {
-      rolloverBinaryTrade(trade.id, extraMs);
+      const updated = rolloverBinaryTrade(trade.id);
       onBinaryChange();
       toast.success(
-        isAr ? "تم تمديد الوقت" : "Time Extended",
-        `${trade.symbol} • +${formatDurationLabel(extraMs)}`,
+        isAr ? "تم تمديد الصفقة" : "Trade Rolled Over",
+        isAr
+          ? `${trade.symbol} • +${formatDurationLabel(addMs)} • خصم $${addAmt} ← الإجمالي $${updated.amount}`
+          : `${trade.symbol} • +${formatDurationLabel(addMs)} • +$${addAmt} → Total $${updated.amount}`,
       );
-    } catch {
-      toast.error(isAr ? "تعذر التمديد" : "Rollover failed", "");
+    } catch (err) {
+      toast.error(
+        isAr ? "تعذر التمديد" : "Rollover failed",
+        err instanceof Error && err.message.includes("Insufficient")
+          ? isAr
+            ? `الرصيد غير كافي (مطلوب $${addAmt})`
+            : `Insufficient balance (need $${addAmt})`
+          : "",
+      );
     }
   };
 
@@ -902,7 +912,6 @@ export function MobileOption1Shell({
                 const curPrice = getLivePrice(bt.symbol) || getLastPrice(bt.symbol) || bt.entryPrice;
                 const quote = calculateCashOutValue(bt, curPrice, nowMs);
                 const isUp = bt.direction === "UP";
-                const rolloverLabel = bt.durationMs >= 15 * 60_000 ? "+5m" : "+1m";
                 return (
                   <div
                     key={bt.id}
@@ -923,6 +932,11 @@ export function MobileOption1Shell({
                         <span className="font-mono text-xs text-muted-foreground shrink-0">
                           ${bt.amount}
                         </span>
+                        {bt.rolledOverCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold shrink-0">
+                            {isAr ? `ممددة ${bt.rolledOverCount}` : `R×${bt.rolledOverCount}`}
+                          </span>
+                        )}
                         {bt.source === "BOT" && (
                           <span className="px-1.5 py-0.5 rounded bg-primary/20 text-primary text-[9px] font-bold shrink-0">
                             BOT
@@ -967,7 +981,7 @@ export function MobileOption1Shell({
                       </span>
                     </div>
 
-                    {/* Action Buttons: Early Sell (locked last 15s), Rollover, Double Up */}
+                    {/* Action Buttons: Early Sell (locked last 15s), Rollover (paid), Double Up */}
                     <div className="grid grid-cols-3 gap-1.5">
                       <button
                         type="button"
@@ -995,10 +1009,14 @@ export function MobileOption1Shell({
                       <button
                         type="button"
                         onClick={() => handleRollover(bt)}
-                        className="py-1.5 px-2 rounded-xl bg-secondary border border-border text-foreground text-[11px] font-bold flex items-center justify-center gap-1 active:scale-95"
+                        className="py-1.5 px-1.5 rounded-xl bg-secondary border border-border text-foreground text-[10px] font-bold flex items-center justify-center gap-1 active:scale-95"
                       >
                         <Clock className="h-3 w-3 shrink-0 text-amber-300" />
-                        <span>{isAr ? `تمديد ${rolloverLabel}` : rolloverLabel}</span>
+                        <span className="truncate">
+                          {isAr
+                            ? `تمديد +${formatDurationLabel(bt.baseDurationMs ?? bt.durationMs)} ($${bt.baseAmount ?? bt.amount})`
+                            : `+${formatDurationLabel(bt.baseDurationMs ?? bt.durationMs)} ($${bt.baseAmount ?? bt.amount})`}
+                        </span>
                       </button>
 
                       <button
