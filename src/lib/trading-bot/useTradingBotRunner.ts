@@ -2,10 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Candle, Position } from "../../services/schemas.ts";
 import { FOREX_METAL_MAP, fetchTwelveDataCandles } from "../../services/twelveData.ts";
 import {
+  calculateCashOutValue,
+  doubleUpBinaryTrade,
   formatDurationLabel,
   getBinaryOpenTrades,
   openBinaryTrade,
+  rolloverBinaryTrade,
+  sellBinaryTradeEarly,
 } from "../../services/demo/binaryEngine.ts";
+import { getLastPrice } from "../../services/demo/engine.ts";
 import {
   type BotInstance,
   type BotLogEntry,
@@ -18,18 +23,26 @@ import {
 } from "./engine.ts";
 
 const BINANCE_REST = "https://api.binance.com/api/v3";
+const candleCache = new Map<string, { at: number; candles: Candle[] }>();
 
 async function fetchCandlesForBot(symbol: string, timeframe: string): Promise<Candle[]> {
+  const key = `${symbol}:${timeframe}`;
+  const cached = candleCache.get(key);
+  if (cached && Date.now() - cached.at < 8_000) {
+    return cached.candles;
+  }
   if (FOREX_METAL_MAP.has(symbol)) {
-    return fetchTwelveDataCandles(symbol, timeframe, 80);
+    const candles = await fetchTwelveDataCandles(symbol, timeframe, 80);
+    if (candles.length > 0) candleCache.set(key, { at: Date.now(), candles });
+    return candles;
   }
   const pair = symbol.endsWith("USD") ? `${symbol.slice(0, -3)}USDT` : symbol;
   const url = `${BINANCE_REST}/klines?symbol=${pair}&interval=${timeframe}&limit=80`;
   const res = await fetch(url);
-  if (!res.ok) return [];
+  if (!res.ok) return cached?.candles ?? [];
   const rows = (await res.json()) as Array<[number, string, string, string, string, string]>;
-  if (!Array.isArray(rows)) return [];
-  return rows
+  if (!Array.isArray(rows)) return cached?.candles ?? [];
+  const candles = rows
     .map((k) => ({
       time: Math.floor(k[0] / 1000),
       open: Number(k[1]),
@@ -39,6 +52,8 @@ async function fetchCandlesForBot(symbol: string, timeframe: string): Promise<Ca
       volume: Number(k[5]),
     }))
     .filter((c) => Number.isFinite(c.close));
+  if (candles.length > 0) candleCache.set(key, { at: Date.now(), candles });
+  return candles;
 }
 
 export function useTradingBotRunner(params: {
@@ -64,6 +79,7 @@ export function useTradingBotRunner(params: {
   positionsRef.current = params.positions;
   const paramsRef = useRef(params);
   paramsRef.current = params;
+  const doubleUpCountsRef = useRef<Map<string, number>>(new Map());
 
   const updateBots = useCallback((updater: (prev: BotInstance[]) => BotInstance[]) => {
     setBots((prev) => {
@@ -149,6 +165,112 @@ export function useTradingBotRunner(params: {
             const openBinaryForSymbol = getBinaryOpenTrades().filter(
               (t) => t.symbol === bot.symbol,
             );
+            const mgmt = bot.management;
+            if (mgmt && openBinaryForSymbol.length > 0) {
+              for (const t of openBinaryForSymbol) {
+                if (t.botId !== bot.id) continue;
+                const livePrice = getLastPrice(bot.symbol) || t.entryPrice;
+                const quote = calculateCashOutValue(t, livePrice, now);
+
+                // 1) Early Cash Out on target profit
+                if (
+                  mgmt.earlyCashOutProfitPct &&
+                  mgmt.earlyCashOutProfitPct > 0 &&
+                  quote.allowed &&
+                  quote.value >= t.amount * (1 + mgmt.earlyCashOutProfitPct / 100)
+                ) {
+                  try {
+                    const closed = sellBinaryTradeEarly(t.id, livePrice);
+                    pushLog({
+                      botId: bot.id,
+                      symbol: bot.symbol,
+                      action: "CLOSE",
+                      messageAr: `[مناورة بيع مبكر] خروج بمكسب +$${closed.profit.toFixed(2)} (${mgmt.earlyCashOutProfitPct}%+)`,
+                      messageEn: `[Early Cash Out] Secured +$${closed.profit.toFixed(2)} (${mgmt.earlyCashOutProfitPct}%+)`,
+                    });
+                    continue;
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : "Cash-out failed";
+                    pushLog({
+                      botId: bot.id,
+                      symbol: bot.symbol,
+                      action: "INFO",
+                      messageAr: `تعذر البيع المبكر: ${msg}`,
+                      messageEn: `Early sell failed: ${msg}`,
+                    });
+                  }
+                }
+
+                // 2) Rollover on loss near expiry
+                const maxRollovers = mgmt.maxRollovers ?? 2;
+                const rolloverWindowMs = Math.max(16, mgmt.rolloverWindowSec ?? 25) * 1000;
+                if (
+                  mgmt.rolloverOnLoss &&
+                  t.rolledOverCount < maxRollovers &&
+                  !quote.isWinning &&
+                  !quote.isTie &&
+                  quote.remainingMs > 15_000 &&
+                  quote.remainingMs <= rolloverWindowMs
+                ) {
+                  try {
+                    const updated = rolloverBinaryTrade(t.id);
+                    pushLog({
+                      botId: bot.id,
+                      symbol: bot.symbol,
+                      action: "INFO",
+                      messageAr: `[مناورة تمديد #${updated.rolledOverCount}] مدّ الصفقة لتعويض الانعكاس (+$${t.baseAmount})`,
+                      messageEn: `[Rollover #${updated.rolledOverCount}] Extended trade to recover (+$${t.baseAmount})`,
+                    });
+                    continue;
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : "Rollover failed";
+                    pushLog({
+                      botId: bot.id,
+                      symbol: bot.symbol,
+                      action: "INFO",
+                      messageAr: `تعذر التمديد التلقائي: ${msg}`,
+                      messageEn: `Auto rollover failed: ${msg}`,
+                    });
+                  }
+                }
+
+                // 3) Double Up on loss after adverse move
+                const usedDoubleUps = doubleUpCountsRef.current.get(t.id) ?? 0;
+                const maxDoubleUps = mgmt.maxDoubleUps ?? 1;
+                const minMovePct = mgmt.doubleUpMinMovePct ?? 0.05;
+                const movePct =
+                  (Math.abs(livePrice - t.entryPrice) / Math.max(1e-9, t.entryPrice)) * 100;
+                if (
+                  mgmt.doubleUpOnLoss &&
+                  usedDoubleUps < maxDoubleUps &&
+                  !quote.isWinning &&
+                  !quote.isTie &&
+                  quote.remainingMs > 20_000 &&
+                  movePct >= minMovePct
+                ) {
+                  try {
+                    doubleUpBinaryTrade(t.id, livePrice);
+                    doubleUpCountsRef.current.set(t.id, usedDoubleUps + 1);
+                    pushLog({
+                      botId: bot.id,
+                      symbol: bot.symbol,
+                      action: t.direction === "UP" ? "BUY" : "SELL",
+                      messageAr: `[مناورة تعزيز #${usedDoubleUps + 1}] فتح تعزيز عند انعكاس ${movePct.toFixed(2)}% ($${t.baseAmount})`,
+                      messageEn: `[Double Up #${usedDoubleUps + 1}] Entered on ${movePct.toFixed(2)}% pullback ($${t.baseAmount})`,
+                    });
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : "Double up failed";
+                    pushLog({
+                      botId: bot.id,
+                      symbol: bot.symbol,
+                      action: "INFO",
+                      messageAr: `تعذر التعزيز التلقائي: ${msg}`,
+                      messageEn: `Auto double-up failed: ${msg}`,
+                    });
+                  }
+                }
+              }
+            }
             if (openBinaryForSymbol.length > 0) continue;
             if (now - bot.lastSignalAt < bot.cooldownMs) continue;
 
@@ -264,7 +386,7 @@ export function useTradingBotRunner(params: {
       }
     };
 
-    const id = setInterval(() => void tick(), 15_000);
+    const id = setInterval(() => void tick(), 3_000);
     return () => clearInterval(id);
   }, [updateBots, pushLog]);
 

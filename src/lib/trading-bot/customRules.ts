@@ -11,6 +11,21 @@ export type CustomRule =
   | { type: "bb_bounce"; period: number; stdDev: number }
   | { type: "bb_breakout"; period: number; stdDev: number };
 
+export interface BotManagement {
+  /** Sell early automatically when cash-out profit reaches this % of stake (requires > 15s left). */
+  earlyCashOutProfitPct?: number;
+  /** Automatically roll over a losing trade near expiry (up to maxRollovers). */
+  rolloverOnLoss?: boolean;
+  maxRollovers?: number;
+  /** Seconds left before expiry when rollover may trigger (must be > 15s). */
+  rolloverWindowSec?: number;
+  /** Automatically open one Double Up on a losing trade that moved against entry. */
+  doubleUpOnLoss?: boolean;
+  maxDoubleUps?: number;
+  /** Minimum adverse price move % required before doubling up (default 0.05%). */
+  doubleUpMinMovePct?: number;
+}
+
 export interface CustomBotPackage {
   schema?: string;
   name: string;
@@ -30,6 +45,7 @@ export interface CustomBotPackage {
   cooldownMs?: number;
   logic?: RuleLogic;
   rules?: CustomRule[];
+  management?: BotManagement;
 }
 
 const VALID_TIMEFRAMES: BotTimeframe[] = ["1m", "5m", "15m", "1h", "4h"];
@@ -378,6 +394,36 @@ export function parseAndValidateBotJson(
         ? obj.cooldownMs
         : 60_000;
 
+    const rawMgmt = obj.management && typeof obj.management === "object" ? obj.management : undefined;
+    const management: BotManagement | undefined = rawMgmt
+      ? {
+          earlyCashOutProfitPct:
+            typeof rawMgmt.earlyCashOutProfitPct === "number" &&
+            Number.isFinite(rawMgmt.earlyCashOutProfitPct) &&
+            rawMgmt.earlyCashOutProfitPct > 0
+              ? Math.min(100, rawMgmt.earlyCashOutProfitPct)
+              : undefined,
+          rolloverOnLoss: Boolean(rawMgmt.rolloverOnLoss),
+          maxRollovers:
+            typeof rawMgmt.maxRollovers === "number" && Number.isFinite(rawMgmt.maxRollovers)
+              ? Math.max(0, Math.min(5, Math.round(rawMgmt.maxRollovers)))
+              : 2,
+          rolloverWindowSec:
+            typeof rawMgmt.rolloverWindowSec === "number" && Number.isFinite(rawMgmt.rolloverWindowSec)
+              ? Math.max(16, Math.min(120, Math.round(rawMgmt.rolloverWindowSec)))
+              : 25,
+          doubleUpOnLoss: Boolean(rawMgmt.doubleUpOnLoss),
+          maxDoubleUps:
+            typeof rawMgmt.maxDoubleUps === "number" && Number.isFinite(rawMgmt.maxDoubleUps)
+              ? Math.max(0, Math.min(3, Math.round(rawMgmt.maxDoubleUps)))
+              : 1,
+          doubleUpMinMovePct:
+            typeof rawMgmt.doubleUpMinMovePct === "number" && Number.isFinite(rawMgmt.doubleUpMinMovePct)
+              ? Math.max(0.01, Math.min(5, rawMgmt.doubleUpMinMovePct))
+              : 0.05,
+        }
+      : undefined;
+
     return {
       id: `bot_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
       name,
@@ -397,6 +443,7 @@ export function parseAndValidateBotJson(
       cooldownMs,
       customLogic: logic,
       customRules,
+      management,
       enabled: false, // imported paused so user can verify symbol & amount first
       createdAt: Date.now(),
       lastSignalAt: 0,
@@ -425,6 +472,7 @@ export function exportBotToJson(bot: BotInstance): string {
     cooldownMs: bot.cooldownMs,
     logic: bot.customLogic ?? "ALL",
     rules: bot.customRules,
+    management: bot.management,
   };
   return JSON.stringify(pkg, null, 2);
 }

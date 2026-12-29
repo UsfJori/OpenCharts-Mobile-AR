@@ -1,6 +1,6 @@
 import type { Candle } from "../../services/schemas.ts";
 import { safeStorage } from "../safe-storage.ts";
-import { evaluateCustomRules, type CustomRule, type RuleLogic } from "./customRules.ts";
+import { evaluateCustomRules, type BotManagement, type CustomRule, type RuleLogic } from "./customRules.ts";
 
 export type BotLevel = "scalp" | "intraday" | "swing";
 export type BotStrategy = "ema_rsi" | "ema_macd_rsi" | "bb_rsi_atr";
@@ -169,6 +169,7 @@ export interface BotInstance {
   binaryExpiryMs?: number;
   customLogic?: RuleLogic;
   customRules?: CustomRule[];
+  management?: BotManagement;
   lotSize: number;
   tpPct: number;
   slPct: number;

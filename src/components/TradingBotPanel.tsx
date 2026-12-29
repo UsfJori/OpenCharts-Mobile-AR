@@ -58,6 +58,7 @@ export function TradingBotPanel({
   const [pasteText, setPasteText] = useState("");
   const [showApiKey, setShowApiKey] = useState(false);
   const [tdKey, setTdKey] = useState(() => getTwelveDataApiKey());
+  const [draftAmounts, setDraftAmounts] = useState<Record<string, string>>({});
   const [symbolPickerBotId, setSymbolPickerBotId] = useState<string | null>(null);
   const [symbolQuery, setSymbolQuery] = useState("");
 
@@ -313,6 +314,25 @@ export function TradingBotPanel({
                           : isAr ? st.labelAr : st.labelEn}
                       </div>
                     )}
+                    {isBinary && b.management && (
+                      <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                        {b.management.earlyCashOutProfitPct ? (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-bold">
+                            {isAr ? `بيع +${b.management.earlyCashOutProfitPct}%` : `CashOut +${b.management.earlyCashOutProfitPct}%`}
+                          </span>
+                        ) : null}
+                        {b.management.rolloverOnLoss ? (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[9px] font-bold">
+                            {isAr ? `تمديد ×${b.management.maxRollovers ?? 2}` : `Roll ×${b.management.maxRollovers ?? 2}`}
+                          </span>
+                        ) : null}
+                        {b.management.doubleUpOnLoss ? (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 text-[9px] font-bold">
+                            {isAr ? `تعزيز ×${b.management.maxDoubleUps ?? 1}` : `2x ×${b.management.maxDoubleUps ?? 1}`}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
@@ -362,15 +382,25 @@ export function TradingBotPanel({
                       inputMode="decimal"
                       min={isBinary ? 1 : 0.01}
                       step={isBinary ? 1 : 0.01}
-                      value={isBinary ? (b.binaryAmount ?? 50) : b.lotSize}
+                      value={draftAmounts[b.id] ?? String(isBinary ? (b.binaryAmount ?? 50) : b.lotSize)}
                       onChange={(e) => {
-                        const val = parseFloat(e.target.value);
+                        const raw = e.target.value;
+                        setDraftAmounts((prev) => ({ ...prev, [b.id]: raw }));
+                        const val = parseFloat(raw);
                         if (!Number.isFinite(val) || val <= 0) return;
                         if (isBinary) {
                           onUpdateBot(b.id, { binaryAmount: Math.round(val * 100) / 100 });
                         } else {
                           onUpdateBot(b.id, { lotSize: val });
                         }
+                      }}
+                      onBlur={() => {
+                        setDraftAmounts((prev) => {
+                          if (!(b.id in prev)) return prev;
+                          const next = { ...prev };
+                          delete next[b.id];
+                          return next;
+                        });
                       }}
                       className="w-full min-w-0 bg-transparent font-mono font-bold text-xs outline-none text-center tabular-nums"
                     />
