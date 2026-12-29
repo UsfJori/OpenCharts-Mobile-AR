@@ -6,6 +6,8 @@ import {
   BarChart2,
   Bot,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   CopyPlus,
   FileBarChart2,
@@ -1243,7 +1245,7 @@ export function MobileOption1Shell({
                     <span>
                       {formatNumber(c.entryPrice, 4)} → {formatNumber(c.exitPrice, 4)}
                     </span>
-                    <span>{formatDate(c.closedAt)}</span>
+                    <span>{c.closedAt ? formatDate(c.closedAt) : "—"}</span>
                   </div>
                 </div>
               );
