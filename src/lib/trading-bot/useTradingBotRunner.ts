@@ -242,8 +242,15 @@ export function useTradingBotRunner(params: {
             messageAr: signal.reasonAr,
             messageEn: signal.reasonEn,
           });
-        } catch {
-          // Skip transient fetch/order errors for this tick
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : "Unknown error";
+          pushLog({
+            botId: bot.id,
+            symbol: bot.symbol,
+            action: "INFO",
+            messageAr: `تعذر تنفيذ البوت: ${reason}`,
+            messageEn: `Bot error: ${reason}`,
+          });
         }
       }
     };

@@ -83,10 +83,10 @@ class KeepAliveService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 NOTIF_CHANNEL_ID,
-                "OpenCharts Background Service",
+                "Trend Book Background Service",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "إبقاء تطبيق OpenCharts وبوتات التداول نشطة في الخلفية"
+                description = "إبقاء تطبيق Trend Book وبوتات التداول نشطة في الخلفية"
             }
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(channel)
@@ -135,7 +135,7 @@ class KeepAliveService : Service() {
 
         return NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentTitle("OpenCharts • قيد التشغيل")
+            .setContentTitle("Trend Book • قيد التشغيل")
             .setContentText("التطبيق وبوتات التداول نشطة — اضغط إيقاف لإنهاء التطبيق")
             .setOngoing(true)
             .setContentIntent(openPending)

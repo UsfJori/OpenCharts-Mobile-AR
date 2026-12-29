@@ -663,8 +663,8 @@ export function MobileOption1Shell({
                           ? isAr ? "تعادل" : "TIE"
                           : quote.isWinning
                             ? isAr
-                              ? `كسبان +$${(bt.amount * bt.payoutRate).toFixed(0)}`
-                              : `+$${(bt.amount * bt.payoutRate).toFixed(0)}`
+                              ? `كسبان → $${(bt.amount * (1 + bt.payoutRate)).toFixed(0)}`
+                              : `WIN → $${(bt.amount * (1 + bt.payoutRate)).toFixed(0)}`
                             : isAr
                               ? `خسران -$${bt.amount.toFixed(0)}`
                               : `-$${bt.amount.toFixed(0)}`}
@@ -836,7 +836,7 @@ export function MobileOption1Shell({
                       {isAr ? "صعود" : "BUY"}
                     </span>
                     <span className="font-mono text-[11px] font-bold text-emerald-300/90 tabular-nums">
-                      {payoutPct}% • +${(binaryAmount * payoutRate).toFixed(0)}
+                      {payoutPct}% • {isAr ? `هتاخد $${(binaryAmount * (1 + payoutRate)).toFixed(0)}` : `$${(binaryAmount * (1 + payoutRate)).toFixed(0)}`}
                     </span>
                   </div>
                 </button>
@@ -851,7 +851,7 @@ export function MobileOption1Shell({
                       {isAr ? "هبوط" : "SELL"}
                     </span>
                     <span className="font-mono text-[11px] font-bold text-rose-300/90 tabular-nums">
-                      {payoutPct}% • +${(binaryAmount * payoutRate).toFixed(0)}
+                      {payoutPct}% • {isAr ? `هتاخد $${(binaryAmount * (1 + payoutRate)).toFixed(0)}` : `$${(binaryAmount * (1 + payoutRate)).toFixed(0)}`}
                     </span>
                   </div>
                   <ArrowDown className="relative z-10 h-5 w-5 text-white stroke-[3]" />
@@ -947,8 +947,8 @@ export function MobileOption1Shell({
                           ? isAr ? "تعادل" : "TIE"
                           : quote.isWinning
                             ? isAr
-                              ? `كسبان +${formatCurrency(bt.amount * bt.payoutRate, 2)}`
-                              : `WIN +${formatCurrency(bt.amount * bt.payoutRate, 2)}`
+                              ? `كسبان → ${formatCurrency(bt.amount * (1 + bt.payoutRate), 2)}`
+                              : `WIN → ${formatCurrency(bt.amount * (1 + bt.payoutRate), 2)}`
                             : isAr
                               ? `خسران -${formatCurrency(bt.amount, 2)}`
                               : `LOSS -${formatCurrency(bt.amount, 2)}`}

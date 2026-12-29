@@ -349,11 +349,14 @@ export function doubleUpBinaryTrade(
   if (!trade) {
     throw new Error("Trade not found");
   }
+  const baseAmt = trade.baseAmount ?? trade.amount;
+  const baseDur = trade.baseDurationMs ?? trade.durationMs;
+  const rem = trade.expiresAt - Date.now();
   return openBinaryTrade({
     symbol: trade.symbol,
     direction: trade.direction,
-    amount: trade.amount,
-    durationMs: Math.max(5_000, Math.min(trade.durationMs, trade.expiresAt - Date.now() > 5_000 ? trade.expiresAt - Date.now() : trade.durationMs)),
+    amount: baseAmt,
+    durationMs: Math.max(5_000, rem > 5_000 && rem < baseDur ? rem : baseDur),
     entryPrice: currentPrice,
     payoutRate: trade.payoutRate,
     source: "MANUAL",

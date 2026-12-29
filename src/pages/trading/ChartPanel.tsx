@@ -238,6 +238,8 @@ export interface ChartPanelProps {
     direction: "UP" | "DOWN";
     amount: number;
     entryPrice: number;
+    openedAt?: number;
+    durationMs?: number;
     expiresAt: number;
   }>;
   tick?: { bid: number; ask: number; timestamp: number };
@@ -1748,8 +1750,111 @@ export function ChartPanel({
     });
   }, [cleanMobile, chartEpoch]);
 
-  // ── Clean binary trade entry price lines (single thin line, concise label) ──
+  // Big bold candles + generous right future space in cleanMobile (ExpertOption-style binary mode)
   useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !cleanMobile) return;
+    chart.timeScale().applyOptions({
+      barSpacing: 16,
+      minBarSpacing: 8,
+      rightOffset: 12,
+    });
+    // Ensure latest candles sit cleanly on the left with wide open space for the finish line
+    chart.timeScale().scrollToRealTime();
+  }, [cleanMobile, selectedSymbol, timeframe, chartEpoch]);
+
+  // ── Live moving SVG overlay geometry for Binary trades (cleanMobile) ──
+  const [binaryOverlayRows, setBinaryOverlayRows] = useState<
+    Array<{
+      id: string;
+      direction: "UP" | "DOWN";
+      amount: number;
+      entryX: number;
+      entryY: number;
+      expiryX: number;
+      remainingSec: number;
+      isWinning: boolean;
+      isTie: boolean;
+    }>
+  >([]);
+
+  useEffect(() => {
+    if (!cleanMobile) {
+      setBinaryOverlayRows([]);
+      return;
+    }
+    const active = binaryTrades.filter(
+      (t) => t.symbol === selectedSymbol && Number.isFinite(t.entryPrice) && t.entryPrice > 0,
+    );
+    if (active.length === 0) {
+      setBinaryOverlayRows([]);
+      return;
+    }
+
+    const updateOverlay = () => {
+      const chart = chartRef.current;
+      const series = candleSeriesRef.current;
+      const el = containerRef.current;
+      if (!chart || !series || !el) return;
+
+      const width = el.clientWidth;
+      const priceScaleWidth = chart.priceScale("right").width() || 72;
+      const plotRight = Math.max(120, width - priceScaleWidth);
+      const lastBarCount = chartData.length;
+      const ts = chart.timeScale();
+      const rawNowX =
+        lastBarCount > 0 ? ts.logicalToCoordinate((lastBarCount - 1) as unknown as import("lightweight-charts").Logical) : null;
+      const nowX =
+        rawNowX != null && Number.isFinite(rawNowX)
+          ? Math.max(40, Math.min(plotRight - 48, rawNowX))
+          : plotRight * 0.56;
+      const maxFutureSpan = Math.max(56, plotRight - nowX - 18);
+      const liveMid = tick ? (tick.bid + tick.ask) / 2 : (lastCandleRef.current?.close ?? 0);
+      const now = Date.now();
+
+      const next: typeof binaryOverlayRows = [];
+      for (const t of active) {
+        const y = series.priceToCoordinate(t.entryPrice);
+        if (y == null || !Number.isFinite(y)) continue;
+
+        const dur = Math.max(5_000, t.durationMs ?? Math.max(5_000, t.expiresAt - (t.openedAt ?? now - 10_000)));
+        const remMs = Math.max(0, t.expiresAt - now);
+        const remRatio = Math.max(0, Math.min(1, remMs / dur));
+        const elapsedRatio = 1 - remRatio;
+
+        // Finish line starts on the right inside empty future space and glides smoothly left to the live candle
+        const expiryX = nowX + maxFutureSpan * remRatio;
+        // Entry marker sits cleanly at/behind the live candle as elapsed time grows
+        const entryX = Math.max(36, nowX - Math.min(72, elapsedRatio * 64));
+
+        const refPrice = liveMid > 0 ? liveMid : t.entryPrice;
+        const isTie = Math.abs(refPrice - t.entryPrice) <= t.entryPrice * 1e-8;
+        const isWinning =
+          !isTie && (t.direction === "UP" ? refPrice > t.entryPrice : refPrice < t.entryPrice);
+
+        next.push({
+          id: t.id,
+          direction: t.direction,
+          amount: t.amount,
+          entryX,
+          entryY: y,
+          expiryX,
+          remainingSec: Math.ceil(remMs / 1000),
+          isWinning,
+          isTie,
+        });
+      }
+      setBinaryOverlayRows(next);
+    };
+
+    updateOverlay();
+    const id = setInterval(updateOverlay, 120);
+    return () => clearInterval(id);
+  }, [cleanMobile, binaryTrades, selectedSymbol, tick, chartData.length, chartEpoch]);
+
+  // ── Static binary trade entry price lines (only when NOT in cleanMobile SVG mode) ──
+  useEffect(() => {
+    if (cleanMobile) return;
     const series = candleSeriesRef.current;
     if (!series) return;
     const active = binaryTrades.filter(
@@ -1777,7 +1882,7 @@ export function ChartPanel({
         }
       }
     };
-  }, [binaryTrades, selectedSymbol, chartEpoch]);
+  }, [cleanMobile, binaryTrades, selectedSymbol, chartEpoch]);
 
   // ── Live appearance settings (no chart recreation) ──
   useEffect(() => {
@@ -2176,6 +2281,107 @@ export function ChartPanel({
 
       {/* Chart container — cursor is managed imperatively by DrawingToolsManager */}
       <div ref={containerRef} className="w-full h-full" onContextMenu={handleChartContextMenu} />
+
+      {/* ExpertOption-style moving finish-line SVG overlay (always LTR pixel space) */}
+      {cleanMobile && binaryOverlayRows.length > 0 && (
+        <div dir="ltr" className="pointer-events-none absolute inset-0 w-full h-full z-20 overflow-hidden">
+          <svg className="w-full h-full overflow-hidden">
+          {binaryOverlayRows.map((row) => {
+            const color = row.isTie ? "#f59e0b" : row.isWinning ? "#0ecb81" : "#f6465d";
+            const badgeBg = row.direction === "UP" ? "#0ecb81" : "#f6465d";
+            const badgeText = row.direction === "UP" ? "#000000" : "#ffffff";
+            const arrow = row.direction === "UP" ? "↑" : "↓";
+            const label = `$${row.amount} ${arrow}`;
+            const secText =
+              row.remainingSec >= 60
+                ? `${Math.floor(row.remainingSec / 60)}:${String(row.remainingSec % 60).padStart(2, "0")}`
+                : `${String(row.remainingSec).padStart(2, "0")}s`;
+            const pillW = Math.max(54, label.length * 7.8 + 14);
+            const pillH = 22;
+            const pillX = Math.max(6, row.entryX - pillW / 2);
+            const pillY = Math.max(24, row.entryY - pillH - 8);
+            const timerX = row.expiryX;
+            return (
+              <g key={row.id}>
+                {/* Moving vertical finish / expiry line */}
+                <line
+                  x1={row.expiryX}
+                  y1={20}
+                  x2={row.expiryX}
+                  y2="92%"
+                  stroke={color}
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                  opacity={0.9}
+                />
+                {/* Countdown pill riding at top of the moving finish line */}
+                <rect
+                  x={timerX - 21}
+                  y={6}
+                  width={42}
+                  height={18}
+                  rx={6}
+                  fill={color}
+                />
+                <text
+                  x={timerX}
+                  y={18.5}
+                  textAnchor="middle"
+                  fill={row.isWinning || row.isTie ? "#000000" : "#ffffff"}
+                  fontSize={10}
+                  fontWeight={800}
+                  fontFamily="monospace"
+                >
+                  {secText}
+                </text>
+
+                {/* Thin horizontal line connecting entry marker to moving finish line */}
+                <line
+                  x1={row.entryX}
+                  y1={row.entryY}
+                  x2={row.expiryX}
+                  y2={row.entryY}
+                  stroke={badgeBg}
+                  strokeWidth={1.5}
+                  opacity={0.95}
+                />
+
+                {/* Glowing entry dot */}
+                <circle
+                  cx={row.entryX}
+                  cy={row.entryY}
+                  r={4.5}
+                  fill={badgeBg}
+                  stroke="#0a0b0e"
+                  strokeWidth={1.5}
+                />
+
+                {/* Entry amount pill ($50 ↑ / $50 ↓) */}
+                <rect
+                  x={pillX}
+                  y={pillY}
+                  width={pillW}
+                  height={pillH}
+                  rx={7}
+                  fill={badgeBg}
+                />
+                <text
+                  x={pillX + pillW / 2}
+                  y={pillY + 14.5}
+                  textAnchor="middle"
+                  fill={badgeText}
+                  fontSize={11}
+                  fontWeight={800}
+                  fontFamily="monospace"
+                >
+                  {label}
+                </text>
+              </g>
+            );
+          })}
+          </svg>
+        </div>
+      )}
 
       {/* Left vertical tool rail (TradingView-style grouped flyouts) */}
       {showDrawingRail && (
