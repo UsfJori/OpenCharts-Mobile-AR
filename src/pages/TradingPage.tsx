@@ -269,7 +269,7 @@ export function TradingPage() {
           }
         }
       }
-    }, 1000);
+    }, 500);
     return () => clearInterval(id);
   }, [getLivePrice, onOrderSuccess]);
 
@@ -300,6 +300,7 @@ export function TradingPage() {
       onRedoDrawing={redoDrawing}
       magnetMode={chartPrefs.magnetMode}
       stayInDrawingMode={chartPrefs.stayInDrawingMode}
+      showDrawingRail={showMobileTools}
       positions={chartPositions}
       orders={chartOrders}
       binaryTrades={binaryOpen}

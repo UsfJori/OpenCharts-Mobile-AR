@@ -225,6 +225,8 @@ export interface ChartPanelProps {
   magnetMode?: MagnetMode;
   /** Keep the drawing tool armed after each placement. */
   stayInDrawingMode?: boolean;
+  /** Toggle visibility of the left drawing tool rail (hidden by default on mobile for a clean chart). */
+  showDrawingRail?: boolean;
   positions: Position[];
   orders: Order[];
   /** Open fixed-time binary trades rendered as entry price lines with live countdowns. */
@@ -965,7 +967,7 @@ function ChartLegendHeader({
   showCountdown: boolean;
 }) {
   return (
-    <div className="absolute top-2 left-3 z-10 pointer-events-none select-none">
+    <div className="hidden md:block absolute top-2 left-3 z-10 pointer-events-none select-none">
       <div className="flex items-center gap-2 text-[11px] font-mono leading-none mb-1">
         <span className="text-foreground font-bold text-[13px] tracking-tight">
           {selectedSymbol}
@@ -1106,6 +1108,7 @@ export function ChartPanel({
   onRedoDrawing,
   magnetMode = "none",
   stayInDrawingMode = false,
+  showDrawingRail = true,
   positions,
   orders,
   binaryTrades = [],
@@ -1776,7 +1779,7 @@ export function ChartPanel({
           // chart may have recreated mid-tick
         }
       }
-    }, 1000);
+    }, 500);
 
     return () => {
       clearInterval(id);
@@ -2186,7 +2189,9 @@ export function ChartPanel({
       <div ref={containerRef} className="w-full h-full" onContextMenu={handleChartContextMenu} />
 
       {/* Left vertical tool rail (TradingView-style grouped flyouts) */}
-      <DrawingToolRail drawingTool={drawingTool} onDrawingTool={(t) => onDrawingToolSelect?.(t)} />
+      {showDrawingRail && (
+        <DrawingToolRail drawingTool={drawingTool} onDrawingTool={(t) => onDrawingToolSelect?.(t)} />
+      )}
     </div>
   );
 }

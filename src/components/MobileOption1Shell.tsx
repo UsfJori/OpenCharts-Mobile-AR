@@ -182,7 +182,7 @@ export function MobileOption1Shell({
   // 1-second clock for live countdown timers and early cash-out quotes
   useEffect(() => {
     if (binaryOpen.length === 0) return;
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    const id = setInterval(() => setNowMs(Date.now()), 500);
     return () => clearInterval(id);
   }, [binaryOpen.length]);
 
@@ -288,6 +288,21 @@ export function MobileOption1Shell({
     const cur = idx === -1 ? 3 : idx;
     const nextIdx = Math.max(0, Math.min(BINARY_AMOUNT_STEPS.length - 1, cur + dir));
     setBinaryAmount(BINARY_AMOUNT_STEPS[nextIdx]!);
+  };
+
+  const stepBinaryExpiry = (dir: -1 | 1) => {
+    const idx = BINARY_EXPIRIES.findIndex((e) => e.ms >= binaryExpiryMs);
+    const cur = idx === -1 ? 4 : idx;
+    const nextIdx = Math.max(0, Math.min(BINARY_EXPIRIES.length - 1, cur + dir));
+    setBinaryExpiryMs(BINARY_EXPIRIES[nextIdx]!.ms);
+  };
+
+  const formatExpiryDisplay = (ms: number): string => {
+    const totalSec = Math.round(ms / 1000);
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   };
 
   const handleOpenBinary = (direction: "UP" | "DOWN") => {
@@ -672,6 +687,34 @@ export function MobileOption1Shell({
           {/* Chart fills remaining vertical space */}
           <div className="flex-1 min-h-0 relative flex flex-col overflow-hidden">
             {chartNode}
+
+            {/* ExpertOption-style vertical expiry line & countdown marker when a binary trade is active */}
+            {activeSymbolBinary.length > 0 && (() => {
+              const lead = activeSymbolBinary[0]!;
+              const remMs = Math.max(0, lead.expiresAt - nowMs);
+              const isUp = lead.direction === "UP";
+              return (
+                <div
+                  className="pointer-events-none absolute top-0 bottom-6 end-[108px] z-20 flex flex-col items-center"
+                  aria-hidden="true"
+                >
+                  <span
+                    className={cn(
+                      "mt-1.5 px-1.5 py-0.5 rounded-md font-mono text-[10px] font-extrabold tabular-nums shadow",
+                      isUp ? "bg-[#0ecb81] text-black" : "bg-[#f6465d] text-white",
+                    )}
+                  >
+                    {formatCountdown(remMs)}
+                  </span>
+                  <div
+                    className={cn(
+                      "flex-1 w-[1.5px] opacity-80 border-s border-dashed",
+                      isUp ? "border-[#0ecb81]" : "border-[#f6465d]",
+                    )}
+                  />
+                </div>
+              );
+            })()}
           </div>
 
           {/* Compact IQ Option / ExpertOption-style Order Controls */}
@@ -732,81 +775,106 @@ export function MobileOption1Shell({
               </div>
             </div>
           ) : (
-            <div className="shrink-0 px-3 pt-2 pb-2.5 bg-[#0f1218] border-t border-amber-500/35 space-y-2">
-              {/* Expiry Duration Chips */}
-              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-                <Clock className="h-3.5 w-3.5 text-amber-400 shrink-0 me-0.5" />
-                {BINARY_EXPIRIES.map((exp) => (
+            <div className="shrink-0 px-2.5 pt-2 pb-2.5 bg-[#0d1119] border-t border-border/80 space-y-2">
+              {/* ExpertOption Signature Single Row: Expiry Stepper | Investment Stepper */}
+              <div className="grid grid-cols-2 gap-2">
+                {/* Auto Close / Expiry Stepper (5s .. 10h) */}
+                <div className="flex items-center justify-between rounded-2xl bg-[#161c28] border border-border/80 px-1.5 py-1.5">
                   <button
-                    key={exp.ms}
                     type="button"
-                    onClick={() => setBinaryExpiryMs(exp.ms)}
-                    className={cn(
-                      "px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold shrink-0 border transition",
-                      binaryExpiryMs === exp.ms
-                        ? "bg-amber-400 text-black border-amber-400"
-                        : "bg-secondary/80 text-muted-foreground border-border",
-                    )}
+                    onClick={() => stepBinaryExpiry(-1)}
+                    className="w-8 h-8 flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground active:bg-secondary/80"
+                    aria-label="Decrease expiry"
                   >
-                    {exp.label}
+                    <ChevronRight className="h-4 w-4 rtl:rotate-0 ltr:rotate-180" />
                   </button>
-                ))}
-              </div>
+                  <div className="flex flex-col items-center min-w-0">
+                    <span className="font-mono font-bold text-sm tabular-nums leading-none text-foreground">
+                      {formatExpiryDisplay(binaryExpiryMs)}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground leading-tight mt-0.5 truncate">
+                      {isAr ? "إغلاق تلقائي" : "Auto close"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => stepBinaryExpiry(1)}
+                    className="w-8 h-8 flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground active:bg-secondary/80"
+                    aria-label="Increase expiry"
+                  >
+                    <ChevronLeft className="h-4 w-4 rtl:rotate-0 ltr:rotate-180" />
+                  </button>
+                </div>
 
-              {/* Stake Amount Stepper + Potential Profit */}
-              <div className="flex items-center gap-2">
-                <div className="flex-1 flex items-center justify-between rounded-xl bg-secondary/80 border border-border px-2 py-1">
+                {/* Investment Amount Stepper */}
+                <div className="flex items-center justify-between rounded-2xl bg-[#161c28] border border-border/80 px-1.5 py-1.5">
                   <button
                     type="button"
                     onClick={() => stepBinaryAmount(-1)}
-                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-background border border-border active:scale-95"
+                    className="w-8 h-8 flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground active:bg-secondary/80"
+                    aria-label="Decrease amount"
                   >
                     <Minus className="h-4 w-4" />
                   </button>
-                  <div className="flex flex-col items-center">
-                    <span className="text-[10px] text-muted-foreground leading-none">
-                      {isAr ? "المبلغ ($)" : "Amount ($)"}
-                    </span>
-                    <span className="font-mono font-bold text-base tabular-nums leading-tight">
+                  <div className="flex flex-col items-center min-w-0">
+                    <span className="font-mono font-bold text-sm tabular-nums leading-none text-foreground">
                       ${binaryAmount}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground leading-tight mt-0.5 truncate">
+                      {isAr ? "الاستثمار" : "Investment"}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => stepBinaryAmount(1)}
-                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-background border border-border active:scale-95"
+                    className="w-8 h-8 flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground active:bg-secondary/80"
+                    aria-label="Increase amount"
                   >
                     <Plus className="h-4 w-4" />
                   </button>
                 </div>
-
-                <div className="shrink-0 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex flex-col items-center min-w-[96px]">
-                  <span className="text-[9px] text-emerald-300 leading-none">
-                    {isAr ? `الربح (+${payoutPct}%)` : `Profit (+${payoutPct}%)`}
-                  </span>
-                  <span className="font-mono font-extrabold text-sm text-emerald-400 tabular-nums mt-0.5">
-                    +{formatCurrency(binaryAmount * payoutRate, 2)}
-                  </span>
-                </div>
               </div>
 
-              {/* Big Side-by-Side UP / DOWN Buttons */}
-              <div className="grid grid-cols-2 gap-2.5">
+              {/* ExpertOption Signature Side-by-Side UP / DOWN Buttons with Payout % */}
+              <div className="grid grid-cols-2 rounded-2xl overflow-hidden border border-border/80 bg-[#151b26] shadow-lg">
                 <button
                   type="button"
                   onClick={() => handleOpenBinary("UP")}
-                  className="py-3 rounded-2xl bg-[#0ecb81] hover:bg-[#0cb874] active:scale-[0.98] text-black font-extrabold text-base shadow-lg transition flex items-center justify-center gap-1.5"
+                  className="relative overflow-hidden py-3 px-3 flex items-center justify-between active:brightness-110 transition border-e border-border/70"
                 >
-                  <ArrowUp className="h-5 w-5 stroke-[2.75]" />
-                  <span>{isAr ? "صعود" : "UP"}</span>
+                  <span
+                    className="pointer-events-none absolute inset-y-0 -start-3 w-14 bg-[#0ecb81] opacity-90 -skew-x-[24deg]"
+                    aria-hidden="true"
+                  />
+                  <ArrowUp className="relative z-10 h-5 w-5 text-black stroke-[3]" />
+                  <div className="relative z-10 flex flex-col items-end leading-tight">
+                    <span className="font-extrabold text-base text-[#0ecb81]">
+                      {isAr ? "صعود" : "BUY"}
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-emerald-300/90 tabular-nums">
+                      {payoutPct}% • +${(binaryAmount * payoutRate).toFixed(0)}
+                    </span>
+                  </div>
                 </button>
+
                 <button
                   type="button"
                   onClick={() => handleOpenBinary("DOWN")}
-                  className="py-3 rounded-2xl bg-[#f6465d] hover:bg-[#e53a50] active:scale-[0.98] text-white font-extrabold text-base shadow-lg transition flex items-center justify-center gap-1.5"
+                  className="relative overflow-hidden py-3 px-3 flex items-center justify-between active:brightness-110 transition"
                 >
-                  <ArrowDown className="h-5 w-5 stroke-[2.75]" />
-                  <span>{isAr ? "هبوط" : "DOWN"}</span>
+                  <div className="relative z-10 flex flex-col items-start leading-tight">
+                    <span className="font-extrabold text-base text-[#f6465d]">
+                      {isAr ? "هبوط" : "SELL"}
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-rose-300/90 tabular-nums">
+                      {payoutPct}% • +${(binaryAmount * payoutRate).toFixed(0)}
+                    </span>
+                  </div>
+                  <ArrowDown className="relative z-10 h-5 w-5 text-white stroke-[3]" />
+                  <span
+                    className="pointer-events-none absolute inset-y-0 -end-3 w-14 bg-[#f6465d] opacity-95 skew-x-[24deg]"
+                    aria-hidden="true"
+                  />
                 </button>
               </div>
             </div>

@@ -9,6 +9,10 @@ export const BINARY_PAYOUT_DEFAULT = 0.8; // 80%
 export const BINARY_SELL_LOCK_MS = 15_000; // Last 15 seconds lock early sell
 
 export const BINARY_EXPIRIES: Array<{ label: string; ms: number }> = [
+  { label: "5s", ms: 5_000 },
+  { label: "10s", ms: 10_000 },
+  { label: "15s", ms: 15_000 },
+  { label: "30s", ms: 30_000 },
   { label: "1m", ms: 60_000 },
   { label: "3m", ms: 180_000 },
   { label: "5m", ms: 300_000 },
@@ -331,7 +335,7 @@ export function doubleUpBinaryTrade(
     symbol: trade.symbol,
     direction: trade.direction,
     amount: trade.amount,
-    durationMs: Math.max(60_000, Math.min(trade.durationMs, trade.expiresAt - Date.now() > 60_000 ? trade.expiresAt - Date.now() : trade.durationMs)),
+    durationMs: Math.max(5_000, Math.min(trade.durationMs, trade.expiresAt - Date.now() > 5_000 ? trade.expiresAt - Date.now() : trade.durationMs)),
     entryPrice: currentPrice,
     payoutRate: trade.payoutRate,
     source: "MANUAL",
