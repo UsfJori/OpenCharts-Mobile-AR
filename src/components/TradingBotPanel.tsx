@@ -1,25 +1,27 @@
-import { useMemo, useState } from "react";
-import { Bot, KeyRound, Play, Pause, Plus, Trash2, ArrowUpRight, Clock } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import {
+  ArrowUpRight,
+  Bot,
+  Clock,
+  Copy,
+  FileJson,
+  KeyRound,
+  Pause,
+  Play,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { useLanguage } from "../i18n/index.tsx";
 import {
   BOT_LEVELS,
-  BOT_PLANS,
   BOT_STRATEGIES,
   type BotInstance,
-  type BotLevel,
   type BotLogEntry,
-  type BotPlan,
-  type BotStrategy,
   type BotTimeframe,
-  createBotInstance,
-  defaultBinaryExpiryForLevel,
 } from "../lib/trading-bot/engine.ts";
-import {
-  BINARY_EXPIRIES,
-  formatDurationLabel,
-  getBinaryPayoutRate,
-  type TradingMode,
-} from "../services/demo/binaryEngine.ts";
+import { exportBotToJson, parseAndValidateBotJson } from "../lib/trading-bot/customRules.ts";
+import { formatDurationLabel, type TradingMode } from "../services/demo/binaryEngine.ts";
 import { getTwelveDataApiKey, setTwelveDataApiKey } from "../services/twelveData.ts";
 import { toast } from "../services/toast.ts";
 import { cn } from "../lib/utils.ts";
@@ -32,6 +34,7 @@ export interface TradingBotPanelProps {
   logs: BotLogEntry[];
   onAddBot: (bot: BotInstance) => void;
   onToggleBot: (botId: string) => void;
+  onUpdateBot: (botId: string, patch: Partial<BotInstance>) => void;
   onDeleteBot: (botId: string) => void;
   onJumpToBot: (symbol: string, timeframe: BotTimeframe) => void;
 }
@@ -39,33 +42,28 @@ export interface TradingBotPanelProps {
 export function TradingBotPanel({
   symbols,
   selectedSymbol,
-  tradingMode = "normal",
   bots,
   logs,
   onAddBot,
   onToggleBot,
+  onUpdateBot,
   onDeleteBot,
   onJumpToBot,
 }: TradingBotPanelProps) {
   const { lang } = useLanguage();
   const isAr = lang === "ar";
 
-  const [symbol, setSymbol] = useState(selectedSymbol);
-  const [symbolQuery, setSymbolQuery] = useState("");
-  const [botMode, setBotMode] = useState<TradingMode>(tradingMode);
-  const [binaryAmount, setBinaryAmount] = useState(50);
-  const [binaryExpiryMs, setBinaryExpiryMs] = useState(defaultBinaryExpiryForLevel("scalp"));
-  const [level, setLevel] = useState<BotLevel>("scalp");
-  const [strategy, setStrategy] = useState<BotStrategy>("ema_rsi");
-  const [plan, setPlan] = useState<BotPlan>("balanced");
-  const [customTf, setCustomTf] = useState<BotTimeframe>(BOT_LEVELS.scalp.defaultTimeframe);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [showPasteBox, setShowPasteBox] = useState(false);
+  const [pasteText, setPasteText] = useState("");
   const [showApiKey, setShowApiKey] = useState(false);
   const [tdKey, setTdKey] = useState(() => getTwelveDataApiKey());
-  const payoutPct = Math.round(getBinaryPayoutRate() * 100);
+  const [symbolPickerBotId, setSymbolPickerBotId] = useState<string | null>(null);
+  const [symbolQuery, setSymbolQuery] = useState("");
 
   const filteredSymbols = useMemo(() => {
     const q = symbolQuery.trim().toLowerCase();
-    if (!q) return symbols.slice(0, 40);
+    if (!q) return symbols.slice(0, 60);
     return symbols
       .filter(
         (s) =>
@@ -73,40 +71,62 @@ export function TradingBotPanel({
           (s.displayName ?? "").toLowerCase().includes(q) ||
           (s.category ?? "").toLowerCase().includes(q),
       )
-      .slice(0, 40);
+      .slice(0, 60);
   }, [symbols, symbolQuery]);
 
-  const handleSelectLevel = (next: BotLevel) => {
-    setLevel(next);
-    const tf = BOT_LEVELS[next].defaultTimeframe;
-    setCustomTf(tf);
-    setBinaryExpiryMs(defaultBinaryExpiryForLevel(next));
-    onJumpToBot(symbol, tf);
+  const importFromRawText = (raw: string) => {
+    try {
+      const imported = parseAndValidateBotJson(raw, selectedSymbol);
+      for (const bot of imported) {
+        onAddBot(bot);
+      }
+      setPasteText("");
+      setShowPasteBox(false);
+      toast.success(
+        isAr ? "تم استيراد البوت بنجاح" : "Bot Imported",
+        isAr
+          ? `تمت إضافة ${imported.length} بوت — اضبط المبلغ والعملة ثم اضغط تشغيل`
+          : `Added ${imported.length} bot(s) — set symbol/amount and press Play`,
+      );
+    } catch (err) {
+      toast.error(
+        isAr ? "ملف البوت غير صالح" : "Invalid Bot JSON",
+        err instanceof Error ? err.message : "",
+      );
+    }
   };
 
-  const handleCreateBot = () => {
-    const instance = createBotInstance({
-      symbol,
-      level,
-      timeframe: customTf,
-      strategy,
-      plan,
-      mode: botMode,
-      binaryAmount: botMode === "binary" ? binaryAmount : undefined,
-      binaryExpiryMs: botMode === "binary" ? binaryExpiryMs : undefined,
-    });
-    onAddBot(instance);
-    onJumpToBot(instance.symbol, instance.timeframe);
-    toast.success(
-      isAr ? "تم تشغيل البوت" : "Bot Started",
-      botMode === "binary"
-        ? isAr
-          ? `${instance.symbol} • بيناري ${formatDurationLabel(binaryExpiryMs)} ($${binaryAmount})`
-          : `${instance.symbol} • Binary ${formatDurationLabel(binaryExpiryMs)} ($${binaryAmount})`
-        : isAr
-          ? `${instance.symbol} • ${BOT_LEVELS[instance.level].labelAr} (${instance.timeframe})`
-          : `${instance.symbol} • ${BOT_LEVELS[instance.level].labelEn} (${instance.timeframe})`,
-    );
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === "string" ? reader.result : "";
+      importFromRawText(content);
+    };
+    reader.onerror = () => {
+      toast.error(isAr ? "تعذر قراءة الملف" : "Could not read file", "");
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  };
+
+  const handleCopyExport = async (bot: BotInstance) => {
+    const json = exportBotToJson(bot);
+    try {
+      await navigator.clipboard.writeText(json);
+      toast.success(
+        isAr ? "تم نسخ كود البوت" : "Bot JSON Copied",
+        bot.name ?? bot.symbol,
+      );
+    } catch {
+      setShowPasteBox(true);
+      setPasteText(json);
+      toast.info(
+        isAr ? "تم فتح الكود بالأسفل" : "Opened JSON below",
+        isAr ? "انسخه يدوياً" : "Copy it manually",
+      );
+    }
   };
 
   const handleSaveTdKey = () => {
@@ -118,15 +138,13 @@ export function TradingBotPanel({
     setShowApiKey(false);
   };
 
-  const levelSpec = BOT_LEVELS[level];
-
   return (
     <div className="p-3 pb-6 space-y-3 text-xs">
-      {/* Header + API Key toggle */}
+      {/* Header + API Key Toggle */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-bold text-sm text-foreground min-w-0">
           <Bot className="h-4 w-4 text-primary shrink-0" />
-          <span className="truncate">{isAr ? "بوت التداول الآلي (تجريبي)" : "Auto Trading Bot (Paper)"}</span>
+          <span className="truncate">{isAr ? "مركز بوتات التداول" : "Trading Bots Hub"}</span>
         </div>
         <button
           type="button"
@@ -144,7 +162,7 @@ export function TradingBotPanel({
           <div className="text-[11px] text-amber-200">
             {isAr
               ? "أدخل مفتاح Twelve Data المجاني لتفعيل أسعار الفوركس والذهب والفضة الحية (يُحفظ على موبايلك فقط):"
-              : "Enter your free Twelve Data API key to enable live Forex, Gold & Silver (stored locally on your device):"}
+              : "Enter your free Twelve Data API key for live Forex, Gold & Silver (stored locally):"}
           </div>
           <div className="flex gap-1.5">
             <input
@@ -165,326 +183,222 @@ export function TradingBotPanel({
         </div>
       )}
 
-      {/* Bot Mode Toggle: Normal vs Binary */}
-      <div className="grid grid-cols-2 gap-1.5 bg-secondary/60 p-1 rounded-xl border border-border text-[11px] font-bold">
-        <button
-          type="button"
-          onClick={() => setBotMode("normal")}
-          className={cn(
-            "py-1.5 rounded-lg transition",
-            botMode === "normal" ? "bg-primary text-primary-foreground" : "text-muted-foreground",
-          )}
-        >
-          {isAr ? "بوت عادي (لوت)" : "Normal Bot (Lot)"}
-        </button>
-        <button
-          type="button"
-          onClick={() => setBotMode("binary")}
-          className={cn(
-            "py-1.5 rounded-lg transition",
-            botMode === "binary" ? "bg-amber-500 text-black" : "text-muted-foreground",
-          )}
-        >
-          {isAr ? `بوت بيناري (${payoutPct}%)` : `Binary Bot (${payoutPct}%)`}
-        </button>
-      </div>
-
-      {/* Binary Stake & Expiry options when Binary mode is selected */}
-      {botMode === "binary" && (
-        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-2.5 space-y-2">
-          <div className="space-y-1">
-            <div className="text-[11px] font-semibold text-amber-200">
-              {isAr ? "مبلغ الصفقة الواحدة ($)" : "Stake per trade ($)"}
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {[10, 25, 50, 100, 250].map((amt) => (
-                <button
-                  key={amt}
-                  type="button"
-                  onClick={() => setBinaryAmount(amt)}
-                  className={cn(
-                    "px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border",
-                    binaryAmount === amt
-                      ? "bg-amber-400 text-black border-amber-400"
-                      : "bg-background border-border text-muted-foreground",
-                  )}
-                >
-                  ${amt}
-                </button>
-              ))}
-            </div>
+      {/* Clean Upload / Import Hub */}
+      <div className="rounded-2xl border border-dashed border-primary/50 bg-primary/5 p-3 space-y-2.5">
+        <div className="space-y-0.5">
+          <div className="font-bold text-xs text-foreground">
+            {isAr ? "رفع واستيراد بوت جديد" : "Import / Upload New Bot"}
           </div>
-          <div className="space-y-1">
-            <div className="text-[11px] font-semibold text-amber-200">
-              {isAr ? "مدة انتهاء صفقة البوت" : "Bot trade expiry duration"}
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {BINARY_EXPIRIES.map((exp) => (
-                <button
-                  key={exp.ms}
-                  type="button"
-                  onClick={() => setBinaryExpiryMs(exp.ms)}
-                  className={cn(
-                    "px-2 py-0.5 rounded-lg font-mono text-[10px] font-bold border",
-                    binaryExpiryMs === exp.ms
-                      ? "bg-amber-400 text-black border-amber-400"
-                      : "bg-background border-border text-muted-foreground",
-                  )}
-                >
-                  {exp.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Step 0: Symbol Picker */}
-      <div className="rounded-xl border border-border bg-secondary/30 p-2.5 space-y-2">
-        <div className="font-semibold text-[11px] text-muted-foreground">
-          {isAr ? "1) اختر العملة للبوت" : "1) Choose Symbol for Bot"}
-        </div>
-        <div className="flex items-center gap-1.5">
-          <input
-            type="text"
-            value={symbolQuery}
-            onChange={(e) => setSymbolQuery(e.target.value)}
-            placeholder={isAr ? "ابحث: BTC, ذهب, EURUSD..." : "Search: BTC, Gold, EURUSD..."}
-            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-background border border-border text-[11px]"
-          />
-          <span className="px-2.5 py-1.5 rounded-lg bg-primary/20 text-primary font-mono font-bold text-[11px] shrink-0">
-            {symbol}
-          </span>
-        </div>
-        <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
-          {filteredSymbols.map((s) => (
-            <button
-              key={s.name}
-              type="button"
-              onClick={() => {
-                setSymbol(s.name);
-                onJumpToBot(s.name, customTf);
-              }}
-              className={cn(
-                "px-2 py-0.5 rounded font-mono text-[10px] border",
-                s.name === symbol
-                  ? "bg-primary text-primary-foreground border-primary"
-                  : "bg-background border-border hover:bg-secondary",
-              )}
-            >
-              {s.name}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Step 1: Bot Level (auto-switches timeframe) */}
-      <div className="rounded-xl border border-border bg-secondary/30 p-2.5 space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="font-semibold text-[11px] text-muted-foreground">
-            {isAr ? "2) اختر مستوى البوت (يفتح الفريم تلقائياً)" : "2) Bot Level (auto-opens timeframe)"}
-          </span>
-          <div className="flex gap-1">
-            {levelSpec.timeframes.map((tf) => (
-              <button
-                key={tf}
-                type="button"
-                onClick={() => {
-                  setCustomTf(tf);
-                  onJumpToBot(symbol, tf);
-                }}
-                className={cn(
-                  "px-2 py-0.5 rounded font-mono text-[10px] border",
-                  tf === customTf
-                    ? "bg-primary text-primary-foreground border-primary"
-                    : "bg-background border-border",
-                )}
-              >
-                {tf}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="grid grid-cols-1 gap-1.5">
-          {(Object.keys(BOT_LEVELS) as BotLevel[]).map((lv) => {
-            const spec = BOT_LEVELS[lv];
-            const active = level === lv;
-            return (
-              <button
-                key={lv}
-                type="button"
-                onClick={() => handleSelectLevel(lv)}
-                className={cn(
-                  "flex items-center justify-between rounded-lg border px-2.5 py-2 text-start transition",
-                  active
-                    ? "border-primary bg-primary/15 text-foreground"
-                    : "border-border bg-background/60 text-muted-foreground hover:bg-secondary",
-                )}
-              >
-                <div>
-                  <div className="font-bold text-[11px]">
-                    {spec.emoji} {isAr ? spec.labelAr : spec.labelEn}
-                  </div>
-                  <div className="text-[10px] opacity-80">{isAr ? spec.descAr : spec.descEn}</div>
-                </div>
-                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-secondary">
-                  {spec.defaultTimeframe}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Step 2: Strategy */}
-      <div className="rounded-xl border border-border bg-secondary/30 p-2.5 space-y-1.5">
-        <div className="font-semibold text-[11px] text-muted-foreground">
-          {isAr ? "3) اختر الاستراتيجية" : "3) Choose Strategy"}
-        </div>
-        {(Object.keys(BOT_STRATEGIES) as BotStrategy[]).map((st) => {
-          const spec = BOT_STRATEGIES[st];
-          const active = strategy === st;
-          return (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setStrategy(st)}
-              className={cn(
-                "w-full rounded-lg border px-2.5 py-2 text-start transition",
-                active
-                  ? "border-primary bg-primary/15 text-foreground"
-                  : "border-border bg-background/60 text-muted-foreground hover:bg-secondary",
-              )}
-            >
-              <div className="font-bold text-[11px]">{isAr ? spec.labelAr : spec.labelEn}</div>
-              <div className="text-[10px] opacity-80">{isAr ? spec.descAr : spec.descEn}</div>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Step 3: Plan */}
-      <div className="rounded-xl border border-border bg-secondary/30 p-2.5 space-y-1.5">
-        <div className="font-semibold text-[11px] text-muted-foreground">
-          {isAr ? "4) اختر خطة العمل" : "4) Choose Execution Plan"}
-        </div>
-        <div className="grid grid-cols-1 gap-1.5">
-          {(Object.keys(BOT_PLANS) as BotPlan[]).map((pl) => {
-            const spec = BOT_PLANS[pl];
-            const active = plan === pl;
-            return (
-              <button
-                key={pl}
-                type="button"
-                onClick={() => setPlan(pl)}
-                className={cn(
-                  "rounded-lg border px-2.5 py-2 text-start transition",
-                  active
-                    ? "border-primary bg-primary/15 text-foreground"
-                    : "border-border bg-background/60 text-muted-foreground hover:bg-secondary",
-                )}
-              >
-                <div className="font-bold text-[11px]">
-                  {spec.badge} {isAr ? spec.labelAr : spec.labelEn}
-                </div>
-                <div className="text-[10px] opacity-80">{isAr ? spec.descAr : spec.descEn}</div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Add & Start Bot Button */}
-      <button
-        type="button"
-        onClick={handleCreateBot}
-        className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-primary text-primary-foreground font-bold text-xs active:scale-[0.98] transition"
-      >
-        <Plus className="h-4 w-4" />
-        {isAr
-          ? `إضافة وتشغيل البوت على ${symbol} (${customTf})`
-          : `Add & Start Bot on ${symbol} (${customTf})`}
-      </button>
-
-      {/* Active Bots List */}
-      <div className="space-y-1.5 pt-1">
-        <div className="font-bold text-[11px] text-muted-foreground">
-          {isAr ? `البوتات النشطة (${bots.length})` : `Active Bots (${bots.length})`}
-        </div>
-        {bots.length === 0 ? (
-          <div className="text-center py-3 text-[11px] text-muted-foreground border border-dashed border-border rounded-xl">
+          <div className="text-[11px] text-muted-foreground">
             {isAr
-              ? "لا توجد بوتات مضافة بعد — اختر عملة وأضف أول بوت!"
-              : "No bots yet — choose a symbol and add your first bot!"}
+              ? "ارفع ملف البوت (.json) اللي صممناه سوا، أو الصق الكود بتاعه هنا وهيتضاف باسمه فوراً."
+              : "Upload a custom bot (.json) file or paste its JSON code to add it instantly."}
+          </div>
+        </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json,text/plain"
+          onChange={handleFileChange}
+          className="hidden"
+        />
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-primary text-primary-foreground font-bold text-xs active:scale-[0.98] transition"
+          >
+            <Upload className="h-4 w-4 shrink-0" />
+            <span>{isAr ? "رفع ملف .json" : "Upload .json"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowPasteBox((v) => !v)}
+            className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-secondary border border-border text-foreground font-bold text-xs active:scale-[0.98] transition"
+          >
+            <FileJson className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>{isAr ? "لصق كود بوت" : "Paste JSON"}</span>
+          </button>
+        </div>
+
+        {showPasteBox && (
+          <div className="space-y-2 pt-1">
+            <textarea
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+              rows={6}
+              dir="ltr"
+              placeholder={'{\n  "name": "My Bot",\n  "mode": "binary",\n  "timeframe": "1m",\n  "binaryAmount": 50,\n  "binaryExpiryMs": 60000,\n  "rules": [...]\n}'}
+              className="w-full p-2.5 rounded-xl bg-background border border-border font-mono text-[11px] outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => importFromRawText(pasteText)}
+              disabled={!pasteText.trim()}
+              className="w-full py-2 rounded-xl bg-[#0ecb81] text-black font-extrabold text-xs active:scale-[0.98] disabled:opacity-50"
+            >
+              {isAr ? "استيراد البوت الآن" : "Import Bot Now"}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Uploaded / Active Bots List */}
+      <div className="space-y-2 pt-1">
+        <div className="flex items-center justify-between px-0.5">
+          <span className="font-bold text-xs text-muted-foreground">
+            {isAr ? `البوتات المضافة (${bots.length})` : `Installed Bots (${bots.length})`}
+          </span>
+        </div>
+
+        {bots.length === 0 ? (
+          <div className="text-center py-8 px-4 text-xs text-muted-foreground border border-dashed border-border rounded-2xl space-y-1">
+            <div>{isAr ? "لا توجد بوتات مرفوعة بعد." : "No bots installed yet."}</div>
+            <div className="text-[11px] opacity-80">
+              {isAr
+                ? "صمّم البوت معايا في الشات وارفع ملفه أو الصق كوده فوق!"
+                : "Design a bot in chat and upload/paste its JSON above!"}
+            </div>
           </div>
         ) : (
           bots.map((b) => {
+            const isBinary = b.mode === "binary";
             const lv = BOT_LEVELS[b.level];
             const st = BOT_STRATEGIES[b.strategy];
-            const pl = BOT_PLANS[b.plan];
+            const title = b.name?.trim() || (isAr ? st.labelAr : st.labelEn);
+            const hasCustomRules = Boolean(b.customRules && b.customRules.length > 0);
             return (
               <div
                 key={b.id}
-                className="rounded-xl border border-border bg-card p-2.5 flex items-center justify-between gap-2"
+                className={cn(
+                  "rounded-2xl border p-3 space-y-2.5 bg-card",
+                  b.enabled ? "border-emerald-500/45" : "border-border",
+                )}
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="font-mono font-bold text-foreground">{b.symbol}</span>
-                    <span className="px-1.5 py-0.5 rounded bg-secondary font-mono text-[10px]">
-                      {b.timeframe}
-                    </span>
-                    {b.mode === "binary" && (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold text-[10px]">
-                        {isAr ? "بيناري" : "BIN"} {formatDurationLabel(b.binaryExpiryMs ?? 60_000)}
+                {/* Top Row: Name + Mode Badge + Actions */}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-bold text-sm text-foreground truncate">{title}</span>
+                      <span
+                        className={cn(
+                          "px-1.5 py-0.5 rounded text-[9px] font-extrabold shrink-0",
+                          isBinary
+                            ? "bg-amber-500/20 text-amber-300"
+                            : "bg-primary/20 text-primary",
+                        )}
+                      >
+                        {isBinary
+                          ? isAr
+                            ? `بيناري ${formatDurationLabel(b.binaryExpiryMs ?? 60_000)}`
+                            : `BIN ${formatDurationLabel(b.binaryExpiryMs ?? 60_000)}`
+                          : isAr ? "عادي" : "NORMAL"}
                       </span>
-                    )}
-                    <span className="text-[10px]">
-                      {lv.emoji} {pl.badge}
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-muted-foreground truncate">
-                    {isAr ? st.labelAr : st.labelEn} •{" "}
-                    {b.mode === "binary"
-                      ? `$${b.binaryAmount ?? 50}`
-                      : `${b.lotSize} ${isAr ? "لوت" : "lot"}`}
-                  </div>
-                  {(b.lastReasonAr || b.lastReasonEn) && (
-                    <div className="text-[10px] text-primary/90 truncate mt-0.5">
-                      {isAr ? b.lastReasonAr : b.lastReasonEn}
+                      <span className="px-1.5 py-0.5 rounded bg-secondary font-mono text-[10px] shrink-0">
+                        {b.timeframe}
+                      </span>
                     </div>
-                  )}
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onJumpToBot(b.symbol, b.timeframe)}
-                    title={isAr ? "فتح الشارت" : "Open chart"}
-                    className="p-1.5 rounded-lg bg-secondary hover:bg-secondary/80"
-                  >
-                    <ArrowUpRight className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onToggleBot(b.id)}
-                    title={b.enabled ? (isAr ? "إيقاف" : "Pause") : (isAr ? "تشغيل" : "Resume")}
-                    className={cn(
-                      "p-1.5 rounded-lg",
-                      b.enabled
-                        ? "bg-emerald-500/20 text-emerald-400"
-                        : "bg-secondary text-muted-foreground",
+                    {b.description ? (
+                      <div className="text-[11px] text-muted-foreground leading-snug">
+                        {b.description}
+                      </div>
+                    ) : (
+                      <div className="text-[10px] text-muted-foreground">
+                        {lv.emoji} {hasCustomRules
+                          ? isAr
+                            ? `${b.customRules!.length} شروط مخصصة (${b.customLogic ?? "ALL"})`
+                            : `${b.customRules!.length} custom rules (${b.customLogic ?? "ALL"})`
+                          : isAr ? st.labelAr : st.labelEn}
+                      </div>
                     )}
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onToggleBot(b.id)}
+                      title={b.enabled ? (isAr ? "إيقاف" : "Pause") : (isAr ? "تشغيل" : "Start")}
+                      className={cn(
+                        "p-2 rounded-xl transition active:scale-95",
+                        b.enabled
+                          ? "bg-emerald-500 text-black"
+                          : "bg-secondary text-foreground border border-border",
+                      )}
+                    >
+                      {b.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onJumpToBot(b.symbol, b.timeframe)}
+                      title={isAr ? "فتح الشارت" : "Open chart"}
+                      className="p-2 rounded-xl bg-secondary border border-border"
+                    >
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Inline Controls: Symbol Picker + Exact Stake/Lot Input + Export/Delete */}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSymbolQuery("");
+                      setSymbolPickerBotId(b.id);
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-background border border-border font-mono font-bold text-[11px] shrink-0 active:scale-95"
                   >
-                    {b.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                    {b.symbol}
+                  </button>
+
+                  <div className="flex-1 flex items-center gap-1 min-w-0 bg-background border border-border rounded-xl px-2 py-1">
+                    <span className="text-[10px] text-muted-foreground shrink-0">
+                      {isBinary ? (isAr ? "الصفقة $" : "$") : (isAr ? "لوت" : "Lot")}
+                    </span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min={isBinary ? 1 : 0.01}
+                      step={isBinary ? 1 : 0.01}
+                      value={isBinary ? (b.binaryAmount ?? 50) : b.lotSize}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        if (!Number.isFinite(val) || val <= 0) return;
+                        if (isBinary) {
+                          onUpdateBot(b.id, { binaryAmount: Math.round(val * 100) / 100 });
+                        } else {
+                          onUpdateBot(b.id, { lotSize: val });
+                        }
+                      }}
+                      className="w-full min-w-0 bg-transparent font-mono font-bold text-xs outline-none text-center tabular-nums"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyExport(b)}
+                    title={isAr ? "نسخ كود البوت" : "Copy JSON"}
+                    className="p-1.5 rounded-xl bg-secondary border border-border text-muted-foreground hover:text-foreground shrink-0"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={() => onDeleteBot(b.id)}
                     title={isAr ? "حذف" : "Delete"}
-                    className="p-1.5 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25"
+                    className="p-1.5 rounded-xl bg-red-500/15 text-red-400 shrink-0"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
+
+                {(b.lastReasonAr || b.lastReasonEn) && (
+                  <div className="text-[10px] text-emerald-400/90 truncate pt-0.5">
+                    {isAr ? b.lastReasonAr : b.lastReasonEn}
+                  </div>
+                )}
               </div>
             );
           })
@@ -493,16 +407,16 @@ export function TradingBotPanel({
 
       {/* Recent Bot Log */}
       {logs.length > 0 && (
-        <div className="space-y-1 pt-1">
+        <div className="space-y-1.5 pt-1">
           <div className="font-bold text-[11px] text-muted-foreground flex items-center gap-1">
             <Clock className="h-3 w-3" />
             {isAr ? "سجل قرارات البوت" : "Bot Decision Log"}
           </div>
-          <div className="space-y-1 max-h-32 overflow-y-auto">
-            {logs.slice(0, 15).map((entry) => (
+          <div className="space-y-1 max-h-40 overflow-y-auto">
+            {logs.slice(0, 20).map((entry) => (
               <div
                 key={entry.id}
-                className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-secondary/40 text-[10px]"
+                className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-secondary/40 text-[10px]"
               >
                 <span className="font-mono font-bold text-primary shrink-0">{entry.symbol}</span>
                 <span className="flex-1 truncate text-muted-foreground">
@@ -522,6 +436,60 @@ export function TradingBotPanel({
                 </span>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Symbol Picker Modal for any Bot Card */}
+      {symbolPickerBotId && (
+        <div
+          className="fixed inset-0 z-[120] bg-black/75 flex items-end sm:items-center justify-center p-3"
+          onClick={() => setSymbolPickerBotId(null)}
+        >
+          <div
+            className="w-full max-w-sm max-h-[70vh] rounded-3xl bg-[#131722] border border-border p-4 flex flex-col gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-sm">
+                {isAr ? "اختر عملة البوت" : "Select Bot Symbol"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSymbolPickerBotId(null)}
+                className="p-1 rounded-lg bg-secondary"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <input
+              autoFocus
+              value={symbolQuery}
+              onChange={(e) => setSymbolQuery(e.target.value)}
+              placeholder={isAr ? "ابحث: BTC, ذهب, EURUSD..." : "Search: BTC, Gold, EURUSD..."}
+              className="w-full px-3 py-2 rounded-xl bg-background border border-border text-xs outline-none"
+            />
+            <div className="flex-1 overflow-y-auto divide-y divide-border/40">
+              {filteredSymbols.map((s) => (
+                <button
+                  key={s.name}
+                  type="button"
+                  onClick={() => {
+                    onUpdateBot(symbolPickerBotId, { symbol: s.name });
+                    setSymbolPickerBotId(null);
+                  }}
+                  className="w-full flex items-center justify-between py-2.5 px-1 text-start active:bg-secondary/60"
+                >
+                  <div>
+                    <div className="font-mono font-bold text-xs">{s.name}</div>
+                    {s.displayName && (
+                      <div className="text-[10px] text-muted-foreground">{s.displayName}</div>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-muted-foreground">{s.category}</span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}

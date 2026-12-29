@@ -153,7 +153,7 @@ export function TradingPage() {
     });
   }, [activeAccountId, closeAllPositions]);
 
-  const { bots, logs: botLogs, addBot, toggleBot, deleteBot } = useTradingBotRunner({
+  const { bots, logs: botLogs, addBot, toggleBot, updateBot, deleteBot } = useTradingBotRunner({
     accountId: activeAccountId,
     positions: positions || [],
     onPlaceOrder: (order) => submitOrderDirect(order as PlaceOrderInput),
@@ -417,6 +417,7 @@ export function TradingPage() {
             logs={botLogs}
             onAddBot={addBot}
             onToggleBot={toggleBot}
+            onUpdateBot={updateBot}
             onDeleteBot={deleteBot}
             onJumpToBot={(sym, tf) => handleJumpToBot(sym, tf)}
           />

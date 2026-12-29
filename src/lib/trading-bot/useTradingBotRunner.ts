@@ -119,6 +119,15 @@ export function useTradingBotRunner(params: {
     [updateBots],
   );
 
+  const updateBot = useCallback(
+    (botId: string, patch: Partial<BotInstance>) => {
+      updateBots((prev) =>
+        prev.map((b) => (b.id === botId ? { ...b, ...patch } : b)),
+      );
+    },
+    [updateBots],
+  );
+
   const deleteBot = useCallback(
     (botId: string) => {
       updateBots((prev) => prev.filter((b) => b.id !== botId));
@@ -259,5 +268,5 @@ export function useTradingBotRunner(params: {
     return () => clearInterval(id);
   }, [updateBots, pushLog]);
 
-  return { bots, logs, addBot, toggleBot, deleteBot };
+  return { bots, logs, addBot, toggleBot, updateBot, deleteBot };
 }

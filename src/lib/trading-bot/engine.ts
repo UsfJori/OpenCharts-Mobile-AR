@@ -1,5 +1,6 @@
 import type { Candle } from "../../services/schemas.ts";
 import { safeStorage } from "../safe-storage.ts";
+import { evaluateCustomRules, type CustomRule, type RuleLogic } from "./customRules.ts";
 
 export type BotLevel = "scalp" | "intraday" | "swing";
 export type BotStrategy = "ema_rsi" | "ema_macd_rsi" | "bb_rsi_atr";
@@ -156,6 +157,8 @@ export const BOT_PLANS: Record<BotPlan, BotPlanSpec> = {
 
 export interface BotInstance {
   id: string;
+  name?: string;
+  description?: string;
   symbol: string;
   level: BotLevel;
   timeframe: BotTimeframe;
@@ -164,6 +167,8 @@ export interface BotInstance {
   mode?: "normal" | "binary";
   binaryAmount?: number;
   binaryExpiryMs?: number;
+  customLogic?: RuleLogic;
+  customRules?: CustomRule[];
   lotSize: number;
   tpPct: number;
   slPct: number;
@@ -371,6 +376,19 @@ export function evaluateBotSignal(bot: BotInstance, candles: Candle[]): BotSigna
     side === "BUY" ? lastPrice * (1 - bot.slPct / 100) : lastPrice * (1 + bot.slPct / 100);
   const defaultTp = (side: "BUY" | "SELL") =>
     side === "BUY" ? lastPrice * (1 + bot.tpPct / 100) : lastPrice * (1 - bot.tpPct / 100);
+
+  // If this bot was imported with custom JSON rules, evaluate them directly (safe, no eval)
+  if (bot.customRules && bot.customRules.length > 0) {
+    const customHit = evaluateCustomRules(bot.customRules, bot.customLogic ?? "ALL", candles);
+    if (!customHit) return null;
+    return {
+      side: customHit.side,
+      reasonAr: customHit.reasonAr,
+      reasonEn: customHit.reasonEn,
+      stopLoss: defaultSl(customHit.side),
+      takeProfit: defaultTp(customHit.side),
+    };
+  }
 
   if (bot.strategy === "ema_rsi") {
     const fast = calcEma(closes, fastPeriod);

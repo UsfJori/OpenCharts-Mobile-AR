@@ -34,7 +34,6 @@ import {
   topUpBalance,
 } from "../services/demo/engine.ts";
 import {
-  BINARY_AMOUNT_STEPS,
   BINARY_EXPIRIES,
   calculateCashOutValue,
   doubleUpBinaryTrade,
@@ -286,10 +285,10 @@ export function MobileOption1Shell({
   };
 
   const stepBinaryAmount = (dir: -1 | 1) => {
-    const idx = BINARY_AMOUNT_STEPS.findIndex((v) => v >= binaryAmount);
-    const cur = idx === -1 ? 3 : idx;
-    const nextIdx = Math.max(0, Math.min(BINARY_AMOUNT_STEPS.length - 1, cur + dir));
-    setBinaryAmount(BINARY_AMOUNT_STEPS[nextIdx]!);
+    setBinaryAmount((cur) => {
+      const step = cur < 10 || (dir === -1 && cur <= 10) ? 1 : cur < 100 || (dir === -1 && cur <= 100) ? 5 : 25;
+      return Math.max(1, Math.round((cur + dir * step) * 100) / 100);
+    });
   };
 
   const stepBinaryExpiry = (dir: -1 | 1) => {
@@ -800,10 +799,32 @@ export function MobileOption1Shell({
                   >
                     <Minus className="h-4 w-4" />
                   </button>
-                  <div className="flex flex-col items-center min-w-0">
-                    <span className="font-mono font-bold text-sm tabular-nums leading-none text-foreground">
-                      ${binaryAmount}
-                    </span>
+                  <div className="flex flex-col items-center min-w-0 flex-1">
+                    <div className="flex items-center justify-center font-mono font-bold text-sm tabular-nums leading-none text-foreground">
+                      <span>$</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min={1}
+                        step={1}
+                        value={binaryAmount}
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          if (Number.isFinite(v) && v >= 0) {
+                            setBinaryAmount(Math.round(v * 100) / 100);
+                          } else if (e.target.value === "") {
+                            setBinaryAmount(0);
+                          }
+                        }}
+                        onBlur={() => {
+                          if (!Number.isFinite(binaryAmount) || binaryAmount < 1) {
+                            setBinaryAmount(1);
+                          }
+                        }}
+                        aria-label={isAr ? "مبلغ الاستثمار" : "Investment amount"}
+                        className="w-16 bg-transparent text-center font-mono font-bold text-sm tabular-nums outline-none"
+                      />
+                    </div>
                     <span className="text-[10px] text-muted-foreground leading-tight mt-0.5 truncate">
                       {isAr ? "الاستثمار" : "Investment"}
                     </span>
