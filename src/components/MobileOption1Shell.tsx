@@ -483,29 +483,29 @@ export function MobileOption1Shell({
   return (
     <div className="md:hidden fixed inset-0 z-30 flex flex-col bg-[#0a0b0e] text-foreground overflow-hidden">
       {/* ── Top Clean Header ── */}
-      <header className="shrink-0 flex items-center justify-between gap-2 px-3 py-2 border-b border-border bg-[#0f1218]">
+      <header className="shrink-0 flex items-center justify-between gap-1.5 sm:gap-2 px-2 sm:px-3 py-2 border-b border-border bg-[#0f1218]">
         {/* Symbol Dropdown Pill */}
         <button
           type="button"
           onClick={() => setShowSymbolModal(true)}
-          className="flex items-center gap-1.5 min-h-[44px] px-3 py-2 rounded-xl bg-secondary border border-border active:scale-95 transition"
+          className="flex items-center gap-1 min-h-[44px] px-2.5 sm:px-3 py-2 shrink-0 rounded-xl bg-secondary border border-border active:scale-95 transition"
         >
-          <span className="font-mono font-bold text-sm">{selectedSymbol}</span>
-          <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+          <span className="font-mono font-bold text-xs sm:text-sm">{selectedSymbol}</span>
+          <ChevronDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
         </button>
 
         {/* Live Price */}
-        <div className="flex flex-col items-center min-w-0">
-          <span className="text-[10px] text-muted-foreground leading-none">
+        <div className="flex flex-col items-center min-w-0 flex-1 px-1 overflow-hidden">
+          <span className="text-[10px] text-muted-foreground leading-none max-w-full truncate">
             {isAr ? "السعر الحالي" : "Live Price"}
           </span>
-          <span className="font-mono font-bold text-sm text-[#0ecb81] leading-tight mt-0.5 tabular-nums">
+          <span className="font-mono font-bold text-xs sm:text-sm text-[#0ecb81] leading-tight mt-0.5 tabular-nums whitespace-nowrap">
             {liveMid > 0 ? formatNumber(liveMid, tickDecimals) : "--"}
           </span>
         </div>
 
         {/* Balance + Top-Up + Language Toggle */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -513,11 +513,11 @@ export function MobileOption1Shell({
               setTopUpAmount("1000");
               setShowTopUpModal(true);
             }}
-            className="flex items-center gap-1 min-h-[44px] px-2.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 active:scale-95 transition"
+            className="flex items-center gap-1 min-h-[44px] px-2 sm:px-2.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 active:scale-95 transition"
             title={isAr ? "إعادة شحن الرصيد" : "Top up balance"}
           >
             <Wallet className="h-3.5 w-3.5 shrink-0" />
-            <span className="font-mono font-bold text-xs tabular-nums">
+            <span className="font-mono font-bold text-xs tabular-nums whitespace-nowrap">
               {formatCurrency(balance, 0)}
             </span>
             <Plus className="h-3.5 w-3.5 shrink-0" />
@@ -527,12 +527,12 @@ export function MobileOption1Shell({
       </header>
 
       {/* ── Mode Toggle Bar: Normal vs Binary (80%) ── */}
-      <div className="shrink-0 grid grid-cols-2 gap-1 px-2.5 py-1.5 bg-[#0b0e13] border-b border-border/60">
+      <div className="shrink-0 grid grid-cols-2 gap-1.5 px-2.5 py-1.5 bg-[#0b0e13] border-b border-border/60">
         <button
           type="button"
           onClick={() => onTradingModeChange("normal")}
           className={cn(
-            "min-h-[38px] py-1.5 rounded-xl text-xs font-bold transition",
+            "min-h-[38px] px-2 py-1.5 rounded-xl text-xs font-bold transition truncate",
             tradingMode === "normal"
               ? "bg-secondary text-foreground border border-border shadow-sm"
               : "bg-transparent text-muted-foreground hover:text-foreground",
@@ -544,16 +544,16 @@ export function MobileOption1Shell({
           type="button"
           onClick={() => onTradingModeChange("binary")}
           className={cn(
-            "py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5",
+            "min-h-[38px] px-2 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 min-w-0",
             tradingMode === "binary"
               ? "bg-amber-500 text-black shadow-sm"
-              : "text-muted-foreground hover:text-foreground",
+              : "bg-transparent text-muted-foreground hover:text-foreground",
           )}
         >
-          <span>{isAr ? "بيناري (وقت محدد)" : "Binary (Fixed)"}</span>
+          <span className="truncate">{isAr ? "بيناري (وقت محدد)" : "Binary (Fixed)"}</span>
           <span
             className={cn(
-              "px-1.5 py-0.5 rounded-md font-mono text-[10px] font-extrabold",
+              "shrink-0 px-1.5 py-0.5 rounded-md font-mono text-[10px] font-extrabold",
               tradingMode === "binary" ? "bg-black/20 text-black" : "bg-amber-500/20 text-amber-300",
             )}
           >
