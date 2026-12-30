@@ -5,6 +5,7 @@
 @layer base {
   /* Deep dark trading theme — inspired by E8 Markets aesthetic */
   :root {
+    color-scheme: dark;
     --background: 220 20% 4.5%;
     --foreground: 210 20% 88%;
     --card: 220 18% 7%;
@@ -89,6 +90,16 @@
   button {
     cursor: pointer;
     font: inherit;
+    color: inherit;
+    background-color: transparent;
+    border-style: solid;
+    border-width: 0;
+    -webkit-appearance: none;
+    appearance: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:focus:not(:focus-visible) {
+    outline: none;
   }
 
   input,
