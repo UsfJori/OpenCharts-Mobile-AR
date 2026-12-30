@@ -150,6 +150,7 @@ export function MobileOption1Shell({
   const [tab, setTab] = useState<MobileNavTab>("trade");
   const [lotSize, setLotSize] = useState(0.1);
   const [binaryAmount, setBinaryAmount] = useState(50);
+  const [binaryAmountInput, setBinaryAmountInput] = useState("50");
   const [binaryExpiryMs, setBinaryExpiryMs] = useState(60_000);
   const [closedFilter, setClosedFilter] = useState<"all" | "normal" | "binary">("all");
   const [payoutInput, setPayoutInput] = useState(() =>
@@ -287,7 +288,9 @@ export function MobileOption1Shell({
   const stepBinaryAmount = (dir: -1 | 1) => {
     setBinaryAmount((cur) => {
       const step = cur < 10 || (dir === -1 && cur <= 10) ? 1 : cur < 100 || (dir === -1 && cur <= 100) ? 5 : 25;
-      return Math.max(1, Math.round((cur + dir * step) * 100) / 100);
+      const next = Math.max(1, Math.round((cur + dir * step) * 100) / 100);
+      setBinaryAmountInput(String(next));
+      return next;
     });
   };
 
@@ -485,7 +488,7 @@ export function MobileOption1Shell({
         <button
           type="button"
           onClick={() => setShowSymbolModal(true)}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-secondary border border-border active:scale-95 transition"
+          className="flex items-center gap-1.5 min-h-[44px] px-3 py-2 rounded-xl bg-secondary border border-border active:scale-95 transition"
         >
           <span className="font-mono font-bold text-sm">{selectedSymbol}</span>
           <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
@@ -510,14 +513,14 @@ export function MobileOption1Shell({
               setTopUpAmount("1000");
               setShowTopUpModal(true);
             }}
-            className="flex items-center gap-1 px-2 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 active:scale-95 transition"
+            className="flex items-center gap-1 min-h-[44px] px-2.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 active:scale-95 transition"
             title={isAr ? "إعادة شحن الرصيد" : "Top up balance"}
           >
-            <Wallet className="h-3 w-3 shrink-0" />
+            <Wallet className="h-3.5 w-3.5 shrink-0" />
             <span className="font-mono font-bold text-xs tabular-nums">
               {formatCurrency(balance, 0)}
             </span>
-            <Plus className="h-3 w-3 shrink-0" />
+            <Plus className="h-3.5 w-3.5 shrink-0" />
           </button>
           <LanguageToggleButton />
         </div>
@@ -529,10 +532,10 @@ export function MobileOption1Shell({
           type="button"
           onClick={() => onTradingModeChange("normal")}
           className={cn(
-            "py-1.5 rounded-xl text-xs font-bold transition",
+            "min-h-[38px] py-1.5 rounded-xl text-xs font-bold transition",
             tradingMode === "normal"
               ? "bg-secondary text-foreground border border-border shadow-sm"
-              : "text-muted-foreground hover:text-foreground",
+              : "bg-transparent text-muted-foreground hover:text-foreground",
           )}
         >
           {isAr ? "تداول عادي (لوت)" : "Normal (Lot)"}
@@ -698,6 +701,15 @@ export function MobileOption1Shell({
           {/* Chart fills remaining vertical space */}
           <div className="flex-1 min-h-0 relative flex flex-col overflow-hidden">
             {chartNode}
+            {liveMid <= 0 && (
+              <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center">
+                <div className="rounded-xl bg-[#131722]/90 border border-amber-500/35 px-3 py-1.5 text-center text-[11px] font-medium text-amber-200 shadow">
+                  {isAr
+                    ? "جاري انتظار الأسعار المباشرة من Binance — تحقق من الاتصال أو قد تكون الخدمة مقيدة في منطقتك."
+                    : "Waiting for live Binance price — check network connection or regional access."}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Compact IQ Option / ExpertOption-style Order Controls */}
@@ -760,29 +772,29 @@ export function MobileOption1Shell({
           ) : (
             <div className="shrink-0 px-2.5 pt-2 pb-2.5 bg-[#0d1119] border-t border-border/80 space-y-2">
               {/* ExpertOption Signature Single Row: Expiry Stepper | Investment Stepper */}
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-1.5">
                 {/* Auto Close / Expiry Stepper (5s .. 10h) */}
-                <div className="flex items-center justify-between rounded-2xl bg-[#161c28] border border-border/80 px-1.5 py-1.5">
+                <div className="flex items-center justify-between gap-0.5 rounded-2xl bg-[#161c28] border border-border/80 px-1 py-1.5 min-w-0">
                   <button
                     type="button"
                     onClick={() => stepBinaryExpiry(-1)}
-                    className="w-8 h-8 flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground active:bg-secondary/80"
+                    className="w-7 h-7 shrink-0 flex items-center justify-center rounded-xl bg-transparent text-muted-foreground hover:text-foreground active:bg-secondary/80"
                     aria-label="Decrease expiry"
                   >
                     <ChevronRight className="h-4 w-4 rtl:rotate-0 ltr:rotate-180" />
                   </button>
-                  <div className="flex flex-col items-center min-w-0">
-                    <span className="font-mono font-bold text-sm tabular-nums leading-none text-foreground">
+                  <div className="flex flex-col items-center min-w-0 flex-1 overflow-hidden">
+                    <span className="font-mono font-bold text-xs tabular-nums leading-none text-foreground whitespace-nowrap">
                       {formatExpiryDisplay(binaryExpiryMs)}
                     </span>
-                    <span className="text-[10px] text-muted-foreground leading-tight mt-0.5 truncate">
+                    <span className="text-[10px] text-muted-foreground leading-tight mt-0.5 max-w-full truncate">
                       {isAr ? "إغلاق تلقائي" : "Auto close"}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => stepBinaryExpiry(1)}
-                    className="w-8 h-8 flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground active:bg-secondary/80"
+                    className="w-7 h-7 shrink-0 flex items-center justify-center rounded-xl bg-transparent text-muted-foreground hover:text-foreground active:bg-secondary/80"
                     aria-label="Increase expiry"
                   >
                     <ChevronLeft className="h-4 w-4 rtl:rotate-0 ltr:rotate-180" />
@@ -790,49 +802,62 @@ export function MobileOption1Shell({
                 </div>
 
                 {/* Investment Amount Stepper */}
-                <div className="flex items-center justify-between rounded-2xl bg-[#161c28] border border-border/80 px-1.5 py-1.5">
+                <div className="flex items-center justify-between gap-0.5 rounded-2xl bg-[#161c28] border border-border/80 px-1 py-1.5 min-w-0">
                   <button
                     type="button"
                     onClick={() => stepBinaryAmount(-1)}
-                    className="w-8 h-8 flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground active:bg-secondary/80"
+                    className="w-7 h-7 shrink-0 flex items-center justify-center rounded-xl bg-transparent text-muted-foreground hover:text-foreground active:bg-secondary/80"
                     aria-label="Decrease amount"
                   >
                     <Minus className="h-4 w-4" />
                   </button>
-                  <div className="flex flex-col items-center min-w-0 flex-1">
-                    <div className="flex items-center justify-center font-mono font-bold text-sm tabular-nums leading-none text-foreground">
-                      <span>$</span>
+                  <div className="flex flex-col items-center min-w-0 flex-1 overflow-hidden">
+                    <div className="flex items-center justify-center w-full font-mono font-bold text-xs tabular-nums leading-none text-foreground">
+                      <span className="shrink-0">$</span>
                       <input
-                        type="number"
+                        type="text"
                         inputMode="decimal"
-                        min={1}
-                        step={1}
-                        value={binaryAmount}
+                        value={binaryAmountInput}
                         onChange={(e) => {
-                          const v = parseFloat(e.target.value);
+                          const raw = e.target.value.replace(/[^0-9.]/g, "");
+                          // Allow at most one decimal point and strip leading zeros (e.g. 0250 -> 250)
+                          const dotIdx = raw.indexOf(".");
+                          const cleaned =
+                            dotIdx >= 0
+                              ? raw.slice(0, dotIdx + 1) + raw.slice(dotIdx + 1).replace(/\./g, "")
+                              : raw;
+                          const normalized = cleaned.replace(/^0+(?=\d)/, "");
+                          setBinaryAmountInput(normalized);
+                          const v = parseFloat(normalized);
                           if (Number.isFinite(v) && v >= 0) {
                             setBinaryAmount(Math.round(v * 100) / 100);
-                          } else if (e.target.value === "") {
+                          } else if (normalized === "") {
                             setBinaryAmount(0);
                           }
                         }}
                         onBlur={() => {
-                          if (!Number.isFinite(binaryAmount) || binaryAmount < 1) {
+                          const v = parseFloat(binaryAmountInput);
+                          if (!Number.isFinite(v) || v < 1) {
                             setBinaryAmount(1);
+                            setBinaryAmountInput("1");
+                          } else {
+                            const rounded = Math.round(v * 100) / 100;
+                            setBinaryAmount(rounded);
+                            setBinaryAmountInput(String(rounded));
                           }
                         }}
                         aria-label={isAr ? "مبلغ الاستثمار" : "Investment amount"}
-                        className="w-16 bg-transparent text-center font-mono font-bold text-sm tabular-nums outline-none"
+                        className="w-full min-w-0 bg-transparent border-0 p-0 text-center font-mono font-bold text-xs tabular-nums outline-none focus:ring-0"
                       />
                     </div>
-                    <span className="text-[10px] text-muted-foreground leading-tight mt-0.5 truncate">
+                    <span className="text-[10px] text-muted-foreground leading-tight mt-0.5 max-w-full truncate">
                       {isAr ? "الاستثمار" : "Investment"}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => stepBinaryAmount(1)}
-                    className="w-8 h-8 flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground active:bg-secondary/80"
+                    className="w-7 h-7 shrink-0 flex items-center justify-center rounded-xl bg-transparent text-muted-foreground hover:text-foreground active:bg-secondary/80"
                     aria-label="Increase amount"
                   >
                     <Plus className="h-4 w-4" />
@@ -845,7 +870,7 @@ export function MobileOption1Shell({
                 <button
                   type="button"
                   onClick={() => handleOpenBinary("UP")}
-                  className="relative overflow-hidden py-3 px-3 flex items-center justify-between active:brightness-110 transition border-e border-border/70"
+                  className="relative overflow-hidden bg-[#151b26] py-3 px-3 flex items-center justify-between active:brightness-110 transition border-e border-border/70"
                 >
                   <span
                     className="pointer-events-none absolute inset-y-0 -start-3 w-14 bg-[#0ecb81] opacity-90 -skew-x-[24deg]"
@@ -865,7 +890,7 @@ export function MobileOption1Shell({
                 <button
                   type="button"
                   onClick={() => handleOpenBinary("DOWN")}
-                  className="relative overflow-hidden py-3 px-3 flex items-center justify-between active:brightness-110 transition"
+                  className="relative overflow-hidden bg-[#151b26] py-3 px-3 flex items-center justify-between active:brightness-110 transition"
                 >
                   <div className="relative z-10 flex flex-col items-start leading-tight">
                     <span className="font-extrabold text-base text-[#f6465d]">
@@ -1257,13 +1282,13 @@ export function MobileOption1Shell({
       {/* ── REPORTS TAB ── */}
       {tab === "reports" && (
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 pb-6 space-y-3">
-          <div className="rounded-2xl bg-[#131722] border border-border p-4 flex items-center justify-between">
-            <div>
+          <div className="rounded-2xl bg-[#131722] border border-border p-4 flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
               <div className="text-xs text-muted-foreground">{isAr ? "الرصيد الحالي" : "Balance"}</div>
-              <div className="font-mono font-extrabold text-2xl text-emerald-400 tabular-nums">
+              <div className="font-mono font-extrabold text-xl sm:text-2xl text-emerald-400 tabular-nums truncate">
                 {formatCurrency(balance, 2)}
               </div>
-              <div className="text-xs text-muted-foreground mt-1 font-mono tabular-nums">
+              <div className="text-xs text-muted-foreground mt-1 font-mono tabular-nums truncate">
                 {isAr ? "السيولة:" : "Equity:"} {formatCurrency(equity, 2)}
               </div>
             </div>
@@ -1274,16 +1299,16 @@ export function MobileOption1Shell({
                 setTopUpAmount("1000");
                 setShowTopUpModal(true);
               }}
-              className="px-3.5 py-2.5 rounded-xl bg-emerald-500 text-black font-bold text-xs flex items-center gap-1 active:scale-95"
+              className="px-3.5 py-2.5 rounded-xl bg-emerald-500 text-black font-bold text-xs flex items-center gap-1 whitespace-nowrap shrink-0 active:scale-95"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4 shrink-0" />
               <span>{isAr ? "شحن رصيد" : "Top Up"}</span>
             </button>
           </div>
 
           {/* Binary Payout Setting Card */}
           <div className="rounded-2xl bg-[#131722] border border-amber-500/35 p-3 space-y-2">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between gap-2 text-xs flex-wrap">
               <span className="font-bold text-amber-300">
                 {isAr ? "إعدادات البيناري (نسبة العائد)" : "Binary Payout Setting"}
               </span>
@@ -1291,20 +1316,20 @@ export function MobileOption1Shell({
                 {isAr ? "البيع يتقفل آخر 15ث" : "Sell locked last 15s"}
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <input
-                type="number"
+                type="text"
                 inputMode="numeric"
                 value={payoutInput}
-                onChange={(e) => setPayoutInput(e.target.value)}
-                className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-background border border-border font-mono font-bold text-sm"
+                onChange={(e) => setPayoutInput(e.target.value.replace(/[^0-9]/g, ""))}
+                className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-background border border-border font-mono font-bold text-sm"
                 placeholder="80"
               />
-              <span className="font-mono font-bold text-sm text-muted-foreground">%</span>
+              <span className="font-mono font-bold text-sm text-muted-foreground shrink-0 px-0.5">%</span>
               <button
                 type="button"
                 onClick={handleSavePayout}
-                className="px-3 py-1.5 rounded-xl bg-amber-500 text-black font-bold text-xs shrink-0 active:scale-95"
+                className="px-4 py-2 rounded-xl bg-amber-500 text-black font-bold text-xs shrink-0 whitespace-nowrap active:scale-95"
               >
                 {isAr ? "حفظ" : "Save"}
               </button>
@@ -1402,7 +1427,7 @@ export function MobileOption1Shell({
               type="button"
               onClick={() => setTab(item.key)}
               className={cn(
-                "relative flex flex-col items-center justify-center py-2 gap-0.5 text-[10px] font-bold transition",
+                "relative flex flex-col items-center justify-center bg-transparent py-2 gap-0.5 text-[10px] font-bold transition focus:outline-none focus-visible:outline-none",
                 active ? "text-[#0ecb81]" : "text-muted-foreground",
               )}
             >
